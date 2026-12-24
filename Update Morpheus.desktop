@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Update Morpheus
+Comment=Rebuild only what changed and reinstall Morpheus
+Exec=bash -c 'cd "$(dirname "$(readlink -f "%k")")" && exec bash ./install.sh'
+Icon=system-software-update
+Terminal=true
+Categories=System;
+StartupNotify=true

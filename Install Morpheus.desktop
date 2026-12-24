@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Install Morpheus
+Comment=Build and install Morpheus (or update if already installed)
+Exec=bash -c 'cd "$(dirname "$(readlink -f "%k")")" && exec bash ./install.sh'
+Icon=system-software-install
+Terminal=true
+Categories=System;
+StartupNotify=true

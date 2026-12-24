@@ -1,0 +1,6 @@
+Flatpak apps (PCSX2 etc.) need the vkBasalt layer as a Flatpak extension. Run once:
+
+  flatpak install flathub org.freedesktop.Platform.VulkanLayer.vkBasalt
+
+Pick the branch matching the app's runtime (installing all listed branches is fine).
+In PCSX2: Settings -> Graphics -> Renderer -> Vulkan. vkBasalt cannot draw over OpenGL, Direct3D or Software.

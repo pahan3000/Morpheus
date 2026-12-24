@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Morpheus
+Comment=Game launcher with per-game FPS limits and launch options
+Exec=morpheus
+Icon=morpheus
+Terminal=false
+Categories=Game;
+StartupWMClass=morpheus

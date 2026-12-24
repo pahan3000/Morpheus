@@ -1,0 +1,22 @@
+Morpheus: Arch, Debian / Ubuntu, Fedora, openSUSE, Void (x86_64)
+
+First install
+  Double-click:  Install Morpheus.desktop
+  Or terminal:   bash install.sh
+  (add --deps to force-install build tools; Rust 1.88+ and all crates are fetched automatically)
+
+Updates (fast — no full recompile of egui every time)
+  The installer uses a SHARED build cache:
+    ~/.cache/morpheus-target
+  and keeps a stable source copy at:
+    ~/.local/share/morpheus/src
+
+  So you can unzip to "morpheus (15)" or whatever; the first run of
+  install.sh copies source into the stable folder and reuses the cache.
+
+  App menu → "Update Morpheus" always builds from the stable folder.
+
+  Full clean rebuild only if needed:
+    bash install.sh --force
+
+Binary:  ~/.local/bin/morpheus

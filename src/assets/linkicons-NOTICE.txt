@@ -1,0 +1,6 @@
+Link icon assets (fa-brands.otf, linkbrands.ttf, linkicons/*.png) come from the ThemeExtras for Playnite
+extension by felixkmh (MIT license, https://github.com/felixkmh/ThemeExtras-for-Playnite). fa-brands.otf is
+Font Awesome 6 Brands, Copyright (c) Font Awesome (https://fontawesome.com/license/free). The four png files
+are the extension's bethesda / gog / humble / origin icons converted from .ico.
+
+linkicons/vortex.png is the Vortex mod manager icon (Nexus-Mods/Vortex, assets/images/vortex.png, GPL-3.0), scaled to 64 px.
