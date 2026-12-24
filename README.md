@@ -2,20 +2,32 @@
 
 A game launcher for Linux, written in Rust with egui. Playnite-style library, per-game tweaks and an in-game overlay.
 
-![Library](docs/screenshots/library.jpg)
+## Screenshots
 
-| | |
-|---|---|
-| ![Overlay](docs/screenshots/overlay.jpg) | ![Overlay achievements](docs/screenshots/overlay-achievements.jpg) |
-| ![Achievements](docs/screenshots/achievements.jpg) | ![Console style](docs/screenshots/achievements-console.jpg) |
-| ![Game page](docs/screenshots/game-page.jpg) | ![FPS limiter](docs/screenshots/fps-limiter.jpg) |
-| ![Effects](docs/screenshots/effects.jpg) | ![Upscaler](docs/screenshots/upscaler.jpg) |
+Click any picture to see it full size.
 
-![Tweaks](docs/screenshots/tweaks.jpg)
-
-| Unlock pop-up | Unlock pop-up |
-|---|---|
-| ![Achievement unlock pop-up](docs/screenshots/unlock-popup.png) | ![Achievement unlock pop-up with description](docs/screenshots/unlock-popup-compact.png) |
+<table>
+  <tr>
+    <td align="center" width="33%"><a href="docs/screenshots/library.jpg"><img src="docs/screenshots/library.jpg" alt="Library"></a><br><sub>Library</sub></td>
+    <td align="center" width="33%"><a href="docs/screenshots/game-page.jpg"><img src="docs/screenshots/game-page.jpg" alt="Game page"></a><br><sub>Game page</sub></td>
+    <td align="center" width="33%"><a href="docs/screenshots/tweaks.jpg"><img src="docs/screenshots/tweaks.jpg" alt="Tweaks"></a><br><sub>Tweaks</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><a href="docs/screenshots/overlay.jpg"><img src="docs/screenshots/overlay.jpg" alt="Overlay"></a><br><sub>Overlay</sub></td>
+    <td align="center" width="33%"><a href="docs/screenshots/overlay-achievements.jpg"><img src="docs/screenshots/overlay-achievements.jpg" alt="Overlay achievements"></a><br><sub>Overlay achievements</sub></td>
+    <td align="center" width="33%"><a href="docs/screenshots/fps-limiter.jpg"><img src="docs/screenshots/fps-limiter.jpg" alt="FPS limiter"></a><br><sub>FPS limiter</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><a href="docs/screenshots/achievements.jpg"><img src="docs/screenshots/achievements.jpg" alt="Achievements"></a><br><sub>Achievements</sub></td>
+    <td align="center" width="33%"><a href="docs/screenshots/achievements-console.jpg"><img src="docs/screenshots/achievements-console.jpg" alt="Console style"></a><br><sub>Console style</sub></td>
+    <td align="center" width="33%"><a href="docs/screenshots/effects.jpg"><img src="docs/screenshots/effects.jpg" alt="ReShade"></a><br><sub>ReShade</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><a href="docs/screenshots/upscaler.jpg"><img src="docs/screenshots/upscaler.jpg" alt="Upscaler"></a><br><sub>Upscaler</sub></td>
+    <td align="center" width="33%"><a href="docs/screenshots/unlock-popup.png"><img src="docs/screenshots/unlock-popup.png" alt="Steamstation 5 preset"></a><br><sub>Steamstation 5 preset</sub></td>
+    <td align="center" width="33%"><a href="docs/screenshots/unlock-popup-compact.png"><img src="docs/screenshots/unlock-popup-compact.png" alt="Steam preset"></a><br><sub>Steam preset</sub></td>
+  </tr>
+</table>
 
 ## Features
 
@@ -64,9 +76,11 @@ A game launcher for Linux, written in Rust with egui. Playnite-style library, pe
 
 ## Install
 
-    bash install.sh
+Paste this into a terminal:
 
-This installs missing packages (asks for your password), builds Morpheus into `~/.local/bin` and adds a menu entry. Run it again to update. The first build takes a few minutes. Rust 1.88+ is installed with rustup if needed.
+    curl -L https://github.com/pahan3000/Morpheus/releases/latest/download/Morpheus-linux.tar.gz | tar -xz && bash Morpheus/install.sh
+
+This installs missing packages (asks for your password), builds Morpheus into `~/.local/bin` and adds a menu entry. Run the same command to update. The first build takes a few minutes. Rust 1.88+ is installed with rustup if needed.
 
 | Distribution | Packages |
 |---|---|
