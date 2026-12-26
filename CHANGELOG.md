@@ -97,6 +97,11 @@ A small game launcher for Linux (Rust + egui). First version:
     `localconfig.vdf.morpheus-backup` before the first change.
   - Saved in `~/.config/morpheus/launch_options.json`; what Morpheus wrote in `steam_applied.json`.
 
+## RCJIT speed patch
+
+- "Build from source" now patches the translator so fewer spots raise a slow exception.
+- Fixed the build failing while compiling AsmJit.
+
 ## ReShade
 
 Per game, "Enable ReShade" picks one of three routes (Method: Auto / ReShade DLL / Vulkan):
