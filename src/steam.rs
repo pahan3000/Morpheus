@@ -480,6 +480,84 @@ pub fn parse_appinfo(data: &[u8], wanted: &HashSet<u32>) -> std::collections::Ha
     out
 }
 
+/// Reads one file of the newer cache (format 42): Steam splits `appinfo.vdf` into
+/// `appcache/appinfo/appinfo_00.vdf` ... `appinfo_ff.vdf`. A header of 11 `u32`, then the index, the
+/// string table and the data.
+pub fn parse_appinfo_shard(data: &[u8], wanted: &HashSet<u32>) -> std::collections::HashMap<u32, AppInfo> {
+    let mut out = std::collections::HashMap::new();
+    let u32_at = |i: usize| data.get(i..i.checked_add(4)?).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if u32_at(0) != Some(0x0756_442A) {
+        return out;
+    }
+    let (Some(apps), Some(index_size), Some(strings), Some(table_size)) = (u32_at(16), u32_at(20), u32_at(24), u32_at(28)) else {
+        return out;
+    };
+    let table_at = 44usize.saturating_add(index_size as usize);
+    let data_at = table_at.saturating_add(table_size as usize);
+    if data_at > data.len() {
+        return out;
+    }
+    let mut r = Rd { b: &data[..data_at], i: table_at, table: None };
+    let mut table = Vec::new();
+    for _ in 0..strings {
+        match r.cstr() {
+            Some(s) => table.push(s),
+            None => break,
+        }
+    }
+    let mut pos = 44usize;
+    for _ in 0..apps {
+        // app id, data offset, data size, size of the rest of this index entry
+        let (Some(appid), Some(off), Some(size), Some(rest)) = (u32_at(pos), u32_at(pos + 4), u32_at(pos + 8), u32_at(pos + 12)) else { break };
+        pos = pos.saturating_add(16).saturating_add(rest as usize);
+        if pos > table_at {
+            break;
+        }
+        if !wanted.contains(&appid) {
+            continue;
+        }
+        let start = data_at.saturating_add(off as usize);
+        let end = start.saturating_add(size as usize);
+        if end > data.len() || size <= 20 {
+            continue;
+        }
+        // 20 bytes of checksum, then the same binary tree as in the single file.
+        let mut r = Rd { b: &data[..end], i: start + 20, table: Some(&table) };
+        let Some(root) = r.map(0) else { continue };
+        if let Some(info) = app_info(&root) {
+            out.insert(appid, info);
+        }
+    }
+    out
+}
+
+fn app_info(root: &[(String, Bv)]) -> Option<AppInfo> {
+    // The tree is "appinfo" { "common" { "name" ... "type" ... } } (some builds skip the wrapper).
+    let common = match bget(root, "appinfo") {
+        Some(Bv::Map(m)) => bget(m, "common"),
+        _ => bget(root, "common"),
+    };
+    let Some(Bv::Map(c)) = common else { return None };
+    let Some(Bv::Str(name)) = bget(c, "name") else { return None };
+    let kind = match bget(c, "type") {
+        Some(Bv::Str(t)) => t.to_lowercase(),
+        _ => String::new(),
+    };
+    (!name.trim().is_empty()).then(|| AppInfo { name: name.trim().to_string(), kind })
+}
+
+/// Names and types from whatever cache this Steam keeps: the single file, the shard files, or both.
+/// The shard files are the newer ones, so they win.
+fn read_appinfo(root: &Path, wanted: &HashSet<u32>) -> std::collections::HashMap<u32, AppInfo> {
+    let mut info = fs::read(root.join("appcache/appinfo.vdf")).map(|d| parse_appinfo(&d, wanted)).unwrap_or_default();
+    for n in 0..256u32 {
+        if let Ok(d) = fs::read(root.join(format!("appcache/appinfo/appinfo_{n:02x}.vdf"))) {
+            info.extend(parse_appinfo_shard(&d, wanted));
+        }
+    }
+    info
+}
+
 /// Steam games the account has but that are not installed, named from Steam's own cache.
 /// Ids without a name or whose type is not a game (DLC, tools, soundtracks, videos) are left out.
 pub fn uninstalled_games(roots: &[PathBuf], configs: &[PathBuf], installed: &HashSet<u32>) -> Vec<SteamGame> {
@@ -490,8 +568,7 @@ pub fn uninstalled_games(roots: &[PathBuf], configs: &[PathBuf], installed: &Has
     let mut games = Vec::new();
     let mut seen = HashSet::new();
     for root in roots {
-        let Ok(data) = fs::read(root.join("appcache/appinfo.vdf")) else { continue };
-        let info = parse_appinfo(&data, &ids);
+        let info = read_appinfo(root, &ids);
         let mut keys: Vec<_> = info.keys().copied().collect();
         keys.sort_unstable();
         for id in keys {
@@ -529,6 +606,35 @@ pub fn scan(with_uninstalled: bool) -> Vec<SteamGame> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_sharded_appinfo_of_newer_steam() {
+        // key names: 0 appinfo, 1 common, 2 name, 3 type
+        let table = b"appinfo\0common\0name\0type\0";
+        let mut tree = vec![0u8; 20]; // checksum
+        tree.extend([0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
+        tree.extend([1, 2, 0, 0, 0]);
+        tree.extend(b"Hades\0");
+        tree.extend([1, 3, 0, 0, 0]);
+        tree.extend(b"Game\0");
+        tree.extend([8, 8, 8]);
+        let mut index = Vec::new();
+        for v in [1145360u32, 0, tree.len() as u32, 3] {
+            index.extend(v.to_le_bytes());
+        }
+        index.extend([9, 9, 9]); // rest of the entry, skipped by its size
+        let mut file = Vec::new();
+        for v in [0x0756_442Au32, 1, 0, 256, 1, index.len() as u32, 4, table.len() as u32, tree.len() as u32, 0, 0] {
+            file.extend(v.to_le_bytes());
+        }
+        file.extend(index);
+        file.extend(table);
+        file.extend(tree);
+        let got = parse_appinfo_shard(&file, &HashSet::from([1145360]));
+        assert_eq!(got[&1145360].name, "Hades");
+        assert_eq!(got[&1145360].kind, "game");
+        assert!(parse_appinfo_shard(&file[..60], &HashSet::from([1145360])).is_empty());
+    }
 
     const ACF: &str = r#""AppState"
 {

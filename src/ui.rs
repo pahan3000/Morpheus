@@ -10281,6 +10281,20 @@ fn ra_names(entry: &Entry) -> (String, String) {
     }
 }
 
+/// Keeps the result of a folder scan for a few seconds. The tool windows are drawn every frame, and
+/// walking the Steam and game folders that often makes them lag.
+fn cached_scan<T: Clone + Send + Sync + 'static>(ctx: &egui::Context, id: egui::Id, scan: impl FnOnce() -> T) -> T {
+    let hit: Option<(std::time::Instant, T)> = ctx.data(|d| d.get_temp(id));
+    if let Some((at, value)) = hit
+        && at.elapsed() < std::time::Duration::from_secs(3)
+    {
+        return value;
+    }
+    let value = scan();
+    ctx.data_mut(|d| d.insert_temp(id, (std::time::Instant::now(), value.clone())));
+    value
+}
+
 fn entry_dir(entry: &Entry) -> Option<std::path::PathBuf> {
     match entry {
         Entry::Steam(g) => Some(g.install_dir.clone()),
@@ -10510,7 +10524,7 @@ impl App {
         };
         let running = self.run_state(&entry) != RunState::Idle;
         let mut t = self.settings.toggles_for(&key);
-        let protons = crate::compat::installed_protons();
+        let protons = cached_scan(ctx, egui::Id::new("tool_protons"), crate::compat::installed_protons);
         let default_proton_name = if self.settings.data.compat_proton.is_empty() { "automatic".to_string() } else { proton_label(&self.settings.data.compat_proton) };
         let proton_note: Option<&str> = match &entry {
             Entry::Steam(_) if !self.settings.data.compat_tool && !self.settings.instant_for(&key) => {
@@ -10855,7 +10869,7 @@ impl App {
                             changed = true;
                         }
                         if let Some(dir) = entry_dir(&entry) {
-                            let (found, _) = crate::moddll::detect(&dir, load_mods, &[]);
+                            let (found, _) = cached_scan(ui.ctx(), egui::Id::new(("tool_dlls", &key, load_mods)), || crate::moddll::detect(&dir, load_mods, &[]));
                             if !found.is_empty() {
                                 let fix = !load_mods;
                                 ui.label(RichText::new(format!("{}: {}", if fix { "OnlineFix found, loaded automatically" } else { "Found in the game folder" }, found.iter().map(|n| format!("{n}.dll")).collect::<Vec<_>>().join(", "))).small().weak());

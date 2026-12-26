@@ -163,6 +163,8 @@ pub struct Tweaks {
     pub no_ntsync: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local_shader_cache: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dxvk_gplasync: bool,
     // ---- Latency ----
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub low_latency_layer: bool,
@@ -236,6 +238,7 @@ pub const TWEAK_DEFS: &[TweakDef] = &[
     td("sony_no_auto_xinput", "Controllers", "PROTON_SONY_AUTO_XINPUT=0", "[GE] Disable Sony XInput auto-fallback", &[("PROTON_SONY_AUTO_XINPUT", "0")]),
     td("sony_hidraw", "Controllers", "PROTON_SONY_HIDRAW_XINPUT=1", "[GE] Force Sony hidraw XInput mode", &[("PROTON_SONY_HIDRAW_XINPUT", "1")]),
     td("dualsense_nonev", "Controllers", "PROTON_DUALSENSE_HAPTICS_PREFER_NON_EVENT=1", "[GE] Prefer non-event device for DualSense", &[("PROTON_DUALSENSE_HAPTICS_PREFER_NON_EVENT", "1")]),
+    td("dxvk_gplasync", "Experimental", "PROTON_DXVK_GPLASYNC=1", "DXVK async, DX9-11 only. Needs proton-cachyos 10.0-20260228 or an older build with gplasync; not for online games", &[("PROTON_DXVK_GPLASYNC", "1")]),
     td("zink", "Experimental", "MESA_LOADER_DRIVER_OVERRIDE=zink", "[MESA] Uses OpenGL over Vulkan translation (ZINK)", &[("MESA_LOADER_DRIVER_OVERRIDE", "zink")]),
     td("descriptor_heap", "Experimental", "VKD3D_CONFIG=descriptor_heap", "Alternative descriptor heap", &[("VKD3D_CONFIG", "descriptor_heap")]),
     td("dlss_rr", "Experimental", "NGX_DLSS_RR_OVERRIDE=on", "[nvidia] Activates Ray Reconstruction", &[("NGX_DLSS_RR_OVERRIDE", "on")]),
@@ -308,6 +311,7 @@ impl Tweaks {
             "large_address_aware" => &mut self.large_address_aware,
             "no_ntsync" => &mut self.no_ntsync,
             "local_shader_cache" => &mut self.local_shader_cache,
+            "dxvk_gplasync" => &mut self.dxvk_gplasync,
             "low_latency_layer" => &mut self.low_latency_layer,
             "low_latency_reflex" => &mut self.low_latency_reflex,
             _ => return None,
