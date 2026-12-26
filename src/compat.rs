@@ -173,6 +173,24 @@ pub fn install(real_proton: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Deletes the tool from Steam's `compatibilitytools.d`, with the old-name forwarder if it is ours.
+/// Game prefixes and saves live elsewhere and are not touched.
+pub fn uninstall() -> Result<(), String> {
+    let dir = tool_dir().ok_or("Steam folder not found")?;
+    uninstall_in(dir.parent().ok_or("Steam folder not found")?)
+}
+
+fn uninstall_in(parent: &Path) -> Result<(), String> {
+    let old = parent.join(OLD_TOOL_NAME);
+    if std::fs::read_to_string(old.join("proton")).is_ok_and(|t| t.contains(OLD_TOOL_MARK)) {
+        std::fs::remove_dir_all(&old).map_err(|e| e.to_string())?;
+    }
+    match std::fs::remove_dir_all(parent.join(TOOL_NAME)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
 /// If the tool still exists under the program's old name ("Proton-Lumen", which games may be set to in
 /// Steam), rewrites it so it hands every call to the current tool. Only touches a folder that is ours.
 fn forward_old_tool(parent: &Path, new_dir: &Path) {
@@ -275,6 +293,20 @@ pub fn prune(keep: &HashSet<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uninstall_removes_only_our_folders() {
+        let parent = std::env::temp_dir().join(format!("morpheus-uninstall-{}", std::process::id()));
+        for name in [TOOL_NAME, OLD_TOOL_NAME, "GE-Proton"] {
+            std::fs::create_dir_all(parent.join(name)).unwrap();
+            std::fs::write(parent.join(name).join("proton"), "someone else's").unwrap();
+        }
+        uninstall_in(&parent).unwrap();
+        assert!(!parent.join(TOOL_NAME).exists());
+        assert!(parent.join(OLD_TOOL_NAME).exists() && parent.join("GE-Proton").exists());
+        uninstall_in(&parent).unwrap(); // already gone is fine
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
 
     #[test]
     fn old_tool_folder_becomes_a_forwarder() {

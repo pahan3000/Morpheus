@@ -5715,6 +5715,30 @@ impl App {
                     };
                     ui.label(RichText::new(state).small().weak());
                 }
+                if self.settings.data.compat_tool || crate::memo::get("compat", std::time::Duration::from_secs(3), crate::compat::is_installed) {
+                    // two clicks: games that Steam has set to this tool stop starting once it is gone
+                    let ask = egui::Id::new("compat_remove_ask");
+                    let asked = ui.data(|d| d.get_temp::<bool>(ask)).unwrap_or(false);
+                    let label = if asked { "Click again to remove" } else { "Remove" };
+                    let button = ui.button(label).on_hover_text("Delete the Morpheus tool from Steam and go back to launch options. Game saves are not touched");
+                    if asked {
+                        ui.label(RichText::new("Games set to Proton-Morpheus in Steam won't start until you pick another tool for them.").small());
+                    }
+                    if button.clicked() {
+                        ui.data_mut(|d| d.insert_temp(ask, !asked));
+                        if asked {
+                            match crate::compat::uninstall() {
+                                Ok(()) => {
+                                    self.settings.data.compat_tool = false;
+                                    compat_changed = true;
+                                    dirty = true;
+                                    note("Morpheus tool removed. Restart Steam and pick another tool under Settings → Compatibility");
+                                }
+                                Err(e) => note(&format!("Could not remove the tool: {e}")),
+                            }
+                        }
+                    }
+                }
                 if compat_changed {
                     let _ = self.settings.save();
                     self.compat_install();
