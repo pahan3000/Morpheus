@@ -10819,6 +10819,9 @@ impl App {
                                     changed = true;
                                 }
                             }
+                            if t.avx2_exe.contains('/') {
+                                ui.label(RichText::new("Starts the game without its launcher, so anti-cheat doesn't run: offline play only.").small());
+                            }
                             egui::ComboBox::from_label("Game exe")
                                 .selected_text(if t.avx2_exe.is_empty() { "pick…" } else { t.avx2_exe.as_str() })
                                 .show_ui(ui, |ui| {

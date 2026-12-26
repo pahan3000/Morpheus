@@ -99,29 +99,55 @@ pub fn usable_src() -> Option<PathBuf> {
     (!s.is_empty()).then(|| PathBuf::from(s)).and_then(|p| find_dir(&p))
 }
 
+/// An exe name, or a relative path such as `Project/Binaries/Win64/Game.exe`.
 pub fn valid_exe_name(exe: &str) -> bool {
-    !exe.is_empty() && exe.chars().all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+    exe.split('/').all(|part| !part.is_empty() && part != "." && part != ".." && part.chars().all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c)))
 }
 
-/// Top-level `.exe` files of a game folder that can be the game (not the injector/uninstallers).
-pub fn exes(game_dir: &Path) -> Vec<String> {
-    let mut v: Vec<String> = fs::read_dir(game_dir)
+/// The game folder and the `<Project>/Binaries/Win64` folders where Unreal games keep the real exe.
+fn exe_folders(game_dir: &Path) -> Vec<PathBuf> {
+    let mut nested: Vec<PathBuf> = fs::read_dir(game_dir)
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.path().is_file())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| {
-            let l = n.to_ascii_lowercase();
-            l.ends_with(".exe") && l != INJECTOR.to_ascii_lowercase() && !l.starts_with("unins")
-        })
+        .filter(|e| !e.file_name().eq_ignore_ascii_case("Engine"))
+        .map(|e| e.path().join("Binaries/Win64"))
+        .filter(|p| p.is_dir())
         .collect();
-    v.sort();
-    v
+    nested.sort();
+    nested.insert(0, game_dir.to_path_buf());
+    nested
+}
+
+/// `.exe` files that can be the game (not the injector/uninstallers), relative to the game folder:
+/// the top-level ones first, then those of the Unreal binary folders.
+pub fn exes(game_dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for dir in exe_folders(game_dir) {
+        let mut v: Vec<String> = fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().is_file())
+            .filter(|e| {
+                let l = e.file_name().to_string_lossy().to_ascii_lowercase();
+                l.ends_with(".exe") && l != INJECTOR.to_ascii_lowercase() && !l.starts_with("unins") && !l.starts_with("crashreport")
+            })
+            .filter_map(|e| e.path().strip_prefix(game_dir).ok().map(|p| p.to_string_lossy().into_owned()))
+            .collect();
+        v.sort();
+        out.append(&mut v);
+    }
+    out
+}
+
+/// Where the files are now: a nested folder wins over the game folder.
+fn installed_dir(game_dir: &Path) -> Option<PathBuf> {
+    exe_folders(game_dir).into_iter().rev().find(|d| d.join(INJECTOR).is_file())
 }
 
 pub fn is_installed(game_dir: &Path) -> bool {
-    game_dir.join(INJECTOR).is_file()
+    installed_dir(game_dir).is_some()
 }
 
 fn safe(id: &str) -> String {
@@ -144,6 +170,7 @@ pub fn backup(game_id: &str, game_dir: &Path) -> usize {
 
 /// Puts the newest backup's ini files back. Returns how many.
 pub fn restore(game_id: &str, game_dir: &Path) -> Result<usize, String> {
+    let game_dir = &installed_dir(game_dir).unwrap_or_else(|| game_dir.to_path_buf());
     let root = data_dir().join("backups").join(safe(game_id));
     let mut dirs: Vec<PathBuf> = fs::read_dir(&root).map_err(|_| "no backups for this game".to_string())?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
     dirs.sort_by_key(|p| p.file_name().and_then(|n| n.to_str()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0));
@@ -198,6 +225,10 @@ pub fn install(game_id: &str, game_dir: &Path, exe: &str, opts: &crate::rcjitcfg
         return Err(format!("{exe} not found in {}", game_dir.display()));
     }
     let src = usable_src().ok_or("rcjit files location not set (Settings → Integrations → AVX2 compatibility)")?;
+    // the injector, its DLL and its ini files go next to the exe
+    let path = game_dir.join(exe);
+    let game_dir = path.parent().unwrap_or(game_dir);
+    let exe = exe.rsplit('/').next().unwrap_or(exe);
     backup(game_id, game_dir);
     copy_if_changed(&src.join(INJECTOR), &game_dir.join(INJECTOR))?;
     let mut dll_used = None;
@@ -222,11 +253,16 @@ pub fn install(game_id: &str, game_dir: &Path, exe: &str, opts: &crate::rcjitcfg
 
 /// Takes the rcjit files out of a game folder (ini files are backed up first).
 pub fn uninstall(game_id: &str, game_dir: &Path) -> usize {
-    backup(game_id, game_dir);
     let mut n = 0;
-    for f in std::iter::once(INJECTOR).chain(DLLS).chain(INIS).chain(EXTRA) {
-        if fs::remove_file(game_dir.join(f)).is_ok() {
-            n += 1;
+    for dir in exe_folders(game_dir) {
+        if !dir.join(INJECTOR).is_file() {
+            continue;
+        }
+        backup(game_id, &dir);
+        for f in std::iter::once(INJECTOR).chain(DLLS).chain(INIS).chain(EXTRA) {
+            if fs::remove_file(dir.join(f)).is_ok() {
+                n += 1;
+            }
         }
     }
     n
@@ -236,8 +272,14 @@ pub fn uninstall(game_id: &str, game_dir: &Path) -> usize {
 /// before the exe (Proton etc.) and drops arguments after it, because the injector rejects extra
 /// arguments. Goes right in front of `%command%`, so it is the innermost wrapper.
 pub fn wrap(out: &mut Resolved, exe: &str) {
-    let script = r#"a=(); for x in "$@"; do case "$x" in *@EXE@) a+=("${x%@EXE@}RCJITInject.exe"); break;; *) a+=("$x");; esac; done; exec "${a[@]}""#
-        .replace("@EXE@", exe);
+    let script = match exe.rsplit_once('/') {
+        None => r#"a=(); for x in "$@"; do case "$x" in *@EXE@) a+=("${x%@EXE@}RCJITInject.exe"); break;; *) a+=("$x");; esac; done; exec "${a[@]}""#
+            .replace("@EXE@", exe),
+        // Nested exe: the launch command may name it, or a launcher in the game folder above it.
+        Some((dir, _)) => r#"a=(); for x in "$@"; do case "$x" in */@EXE@) a+=("${x%/*}/RCJITInject.exe"); break;; *.exe) if [ -f "${x%/*}/@EXE@" ]; then a+=("${x%/*}/@DIR@/RCJITInject.exe"); break; fi; a+=("$x");; *) a+=("$x");; esac; done; exec "${a[@]}""#
+            .replace("@EXE@", exe)
+            .replace("@DIR@", dir),
+    };
     let words = ["bash".to_string(), "-c".into(), script, "--".into()];
     let at = out.words.iter().position(|w| w == options::PLACEHOLDER);
     match at {
@@ -379,6 +421,30 @@ fn run_build(fresh: bool, tx: &std::sync::mpsc::Sender<BuildMsg>) -> Result<Path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_and_swaps_a_nested_unreal_exe() {
+        let game = tempfile::tempdir().unwrap();
+        let bin = game.path().join("Proj/Binaries/Win64");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(game.path().join("start_protected_game.exe"), "l").unwrap();
+        fs::write(bin.join("G-Steam.exe"), "g").unwrap();
+        let nested = "Proj/Binaries/Win64/G-Steam.exe";
+        assert_eq!(exes(game.path()), ["start_protected_game.exe", nested]);
+        assert!(valid_exe_name(nested) && !valid_exe_name("../G.exe") && !valid_exe_name("/G.exe"));
+
+        let mut r = Resolved { words: vec![options::PLACEHOLDER.into()], ..Default::default() };
+        wrap(&mut r, nested);
+        let script = r.words[2].clone();
+        let root = game.path().to_string_lossy().into_owned();
+        for started in ["start_protected_game.exe", nested] {
+            let out = Command::new("bash")
+                .args(["-c", &script, "--", "echo", "run", &format!("{root}/{started}")])
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), format!("run {root}/Proj/Binaries/Win64/RCJITInject.exe"));
+        }
+    }
 
     #[test]
     fn wrapper_goes_before_command() {
