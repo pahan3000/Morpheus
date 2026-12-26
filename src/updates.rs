@@ -1,4 +1,4 @@
-//! Update checks and installs for the upscaler files (OptiScaler), ReShade and GE-Proton, done by Morpheus
+//! Update checks and installs for the upscaler files (OptiScaler), ReShade, GE-Proton and Proton-CachyOS, done by Morpheus
 //! itself: GOverlay never has to be opened. ReShade (and its shaders) reuse the library downloader in
 //! `reshade.rs`; OptiScaler and GE-Proton are installed here.
 //!
@@ -24,6 +24,7 @@ pub enum Kind {
     OptiEdge,
     Reshade,
     ProtonGe,
+    ProtonCachy,
     HelixSr,
     DittoSr,
 }
@@ -50,6 +51,7 @@ impl Item {
             Kind::OptiEdge => "opti-edge",
             Kind::Reshade => "reshade",
             Kind::ProtonGe => "ge-proton",
+            Kind::ProtonCachy => "proton-cachyos",
             Kind::HelixSr => "helixsr",
             Kind::DittoSr => "dittosr",
         }
@@ -68,7 +70,7 @@ impl Item {
             // a build imported by hand ("custom (...)") is the user's own choice
             Kind::OptiStable | Kind::OptiEdge => !self.installed.is_empty() && !self.installed.starts_with("custom") && self.installed != self.latest,
             Kind::Reshade => !self.installed.is_empty() && version_key(&self.latest) > version_key(&self.installed),
-            Kind::ProtonGe => version_key(&self.latest) > version_key(&self.installed),
+            Kind::ProtonGe | Kind::ProtonCachy => version_key(&self.latest) > version_key(&self.installed),
             // an unknown version (installed by hand or by GOverlay) is not nagged about
             Kind::HelixSr | Kind::DittoSr => !self.installed.is_empty() && version_key(&self.latest) > version_key(&self.installed),
         }
@@ -301,11 +303,57 @@ fn install_ge(item: &Item, h: &Handle) -> Result<String, String> {
             return Err("the download doesn't match its checksum, nothing was installed".into());
         }
         h.stage("Unpacking…");
-        crate::progress::run(h, Command::new("tar").arg("-xzf").arg(&archive).arg("-C").arg(&dest), std::time::Duration::from_secs(180))?;
+        crate::progress::run(h, Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&dest), std::time::Duration::from_secs(900))?;
         Ok(format!("{} installed in {} (choose it in Steam's compatibility list or Morpheus's Proton setting)", item.latest, dest.display()))
     })();
     let _ = std::fs::remove_dir_all(&tmp);
     result
+}
+
+// ---------------------------------------------------------------- Proton-CachyOS
+
+/// `11.0-20261204` out of a release tag (`cachyos-11.0-20261204-slr`) or an unpacked folder
+/// (`proton-cachyos-11.0-20261204-slr-x86_64`). Undated folders (the distro's package) give nothing.
+pub fn cachy_version(name: &str) -> Option<String> {
+    let rest = name.strip_prefix("proton-cachyos-").or_else(|| name.strip_prefix("cachyos-"))?;
+    let mut parts = rest.split('-');
+    let (base, date) = (parts.next()?, parts.next()?);
+    let ok = base.chars().all(|c| c.is_ascii_digit() || c == '.') && date.len() == 8 && date.chars().all(|c| c.is_ascii_digit());
+    ok.then(|| format!("{base}-{date}"))
+}
+
+fn installed_cachy() -> Option<String> {
+    let mut dirs: Vec<PathBuf> = crate::steam::steam_roots().iter().map(|r| r.join("compatibilitytools.d")).collect();
+    if let Some(h) = dirs::home_dir() {
+        dirs.push(h.join(".steam/root/compatibilitytools.d"));
+    }
+    dirs.iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .flatten()
+        .filter_map(|e| cachy_version(&e.file_name().to_string_lossy()))
+        .max_by_key(|v| version_key(v))
+}
+
+/// The newest stable release. Only the plain x86_64 build is taken: it runs on every 64-bit CPU,
+/// while the v3 and v4 builds do not.
+fn check_cachy(out: &mut Vec<Item>) {
+    const REPO: &str = "https://github.com/CachyOS/proton-cachyos/releases";
+    // "latest" skips the nightly and experimental pre-releases
+    let Some(page) = get(&format!("{REPO}/latest")) else { return };
+    let Some(tag) = page.split("expanded_assets/").nth(1).and_then(|r| r.split('"').next()) else { return };
+    let Some(version) = cachy_version(tag) else { return };
+    let file = format!("proton-{tag}-x86_64");
+    let installed = installed_cachy();
+    out.push(Item {
+        kind: Kind::ProtonCachy,
+        name: "Proton-CachyOS".into(),
+        present: installed.is_some(),
+        installed: installed.unwrap_or_default(),
+        latest: version,
+        url: format!("{REPO}/download/{tag}/{file}.tar.xz"),
+        sum_url: format!("{REPO}/download/{tag}/{file}.sha512sum"),
+    });
 }
 
 // ---------------------------------------------------------------- ReShade
@@ -671,6 +719,7 @@ pub fn check_all() -> Vec<Item> {
     check_helix(&mut out);
     check_ditto(&mut out);
     check_ge(&mut out);
+    check_cachy(&mut out);
     out
 }
 
@@ -688,7 +737,7 @@ pub fn start_install(item: Item) {
         let h = crate::progress::begin(format!("{} {}", if item.present { "Updating" } else { "Installing" }, item.name));
         let r = match item.kind {
             Kind::OptiStable | Kind::OptiEdge => install_opti(&item, &h),
-            Kind::ProtonGe => install_ge(&item, &h),
+            Kind::ProtonGe | Kind::ProtonCachy => install_ge(&item, &h),
             Kind::HelixSr => install_helix(&item, &h),
             Kind::DittoSr => install_ditto(&item, &h),
             Kind::Reshade => crate::reshade::install_blocking(item.present, &h),
@@ -758,6 +807,14 @@ mod tests {
         let old = format!("<a href=\"{b}GE-Proton11-19.tar.gz\">");
         assert_eq!(ge_assets(&old, "GE-Proton11-19").unwrap().0, format!("https://github.com{b}GE-Proton11-19.tar.gz"));
         assert!(ge_assets("<a href=\"/x\">", "GE-Proton11-19").is_none());
+    }
+
+    #[test]
+    fn cachyos_versions_come_from_tags_and_folders() {
+        assert_eq!(cachy_version("cachyos-11.0-20261204-slr").as_deref(), Some("11.0-20261204"));
+        assert_eq!(cachy_version("proton-cachyos-10.0-20260228-slr-x86_64").as_deref(), Some("10.0-20260228"));
+        assert_eq!(cachy_version("proton-cachyos-slr"), None);
+        assert!(version_key("11.0-20261204") > version_key("10.0-20260425"));
     }
 
     #[test]
