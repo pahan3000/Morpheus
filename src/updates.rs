@@ -322,6 +322,15 @@ pub fn cachy_version(name: &str) -> Option<String> {
     ok.then(|| format!("{base}-{date}"))
 }
 
+/// The build in one compatibility tool folder. Its `version` file (`<time> cachyos-11.0-...`) also
+/// works for folders named without a version, such as `Proton-CachyOS Latest`.
+fn folder_version(dir: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(dir.join("version"))
+        .ok()
+        .and_then(|t| t.split_whitespace().find_map(cachy_version))
+        .or_else(|| cachy_version(&dir.file_name()?.to_string_lossy()))
+}
+
 fn installed_cachy() -> Option<String> {
     let mut dirs: Vec<PathBuf> = crate::steam::steam_roots().iter().map(|r| r.join("compatibilitytools.d")).collect();
     if let Some(h) = dirs::home_dir() {
@@ -331,7 +340,7 @@ fn installed_cachy() -> Option<String> {
         .filter_map(|d| std::fs::read_dir(d).ok())
         .flatten()
         .flatten()
-        .filter_map(|e| cachy_version(&e.file_name().to_string_lossy()))
+        .filter_map(|e| folder_version(&e.path()))
         .max_by_key(|v| version_key(v))
 }
 
@@ -807,6 +816,16 @@ mod tests {
         let old = format!("<a href=\"{b}GE-Proton11-19.tar.gz\">");
         assert_eq!(ge_assets(&old, "GE-Proton11-19").unwrap().0, format!("https://github.com{b}GE-Proton11-19.tar.gz"));
         assert!(ge_assets("<a href=\"/x\">", "GE-Proton11-19").is_none());
+    }
+
+    #[test]
+    fn cachyos_version_file_beats_the_folder_name() {
+        let d = tempfile::tempdir().unwrap();
+        let latest = d.path().join("Proton-CachyOS Latest");
+        std::fs::create_dir(&latest).unwrap();
+        assert_eq!(folder_version(&latest), None);
+        std::fs::write(latest.join("version"), "1792530497 cachyos-11.0-20261015-slr\n").unwrap();
+        assert_eq!(folder_version(&latest).as_deref(), Some("11.0-20261015"));
     }
 
     #[test]
