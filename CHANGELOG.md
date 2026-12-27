@@ -97,6 +97,10 @@ A small game launcher for Linux (Rust + egui). First version:
     `localconfig.vdf.morpheus-backup` before the first change.
   - Saved in `~/.config/morpheus/launch_options.json`; what Morpheus wrote in `steam_applied.json`.
 
+## RCJIT fewer AVX/SSE switches
+
+- Older Intel CPUs: translated code no longer writes upper register halves twice.
+
 ## RCJIT hottest spot fixed
 
 - The spot causing 99% of slow exceptions in Gears of War: E-Day now uses a normal jump.

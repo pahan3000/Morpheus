@@ -221,6 +221,47 @@ rep("static void PromoteHotSites() noexcept {\n", r"""static bool KnownSafePadde
 static void PromoteHotSites() noexcept {
 """)
 rep("            !PaddedPatchSafe(addr, item.si->length)) {", "            !KnownSafePadded(addr, item.si->length) && !PaddedPatchSafe(addr, item.si->length)) {")
+# Sandy/Ivy Bridge: drop upper-half writes that are immediately redone (each one costs two
+# AVX<->SSE switches). DropDeadInserts=0 under [rcjit] in rcjit.ini turns it off.
+helper = r"""static int g_dropDeadInserts = 1;
+// A YMM-high write followed, with only plain loads/zero stores in between, by the identical
+// write is dead. On Sandy Bridge it also costs two AVX<->SSE state switches, so blank it.
+static size_t ModLen(const uint8_t* p) noexcept {   // modrm + displacement for [r10/rdx+disp]
+    if ((*p & 7) != 2) return 0;
+    const int mod = *p >> 6;
+    return mod == 0 ? 1 : mod == 1 ? 2 : mod == 2 ? 5 : 0;
+}
+static unsigned DropDeadYmmInserts(uint8_t* b, size_t size) noexcept {
+    unsigned dropped = 0;
+    for (size_t i = 0; i + 16 < size; ++i) {
+        if (b[i] != 0xC4 || (b[i + 1] & 0x1F) != 3 || (b[i + 2] & 7) != 5 || b[i + 3] != 0x18) continue;
+        const size_t n = ModLen(b + i + 4), len = 4 + n + 1;
+        if (!n || i + len > size || b[i + len - 1] != 1) continue;
+        for (size_t j = i + len; j + len <= size && j < i + 96; ) {
+            if (std::memcmp(b + j, b + i, len) == 0) {
+                std::memset(b + i, 0x90, len);
+                ++dropped;
+                break;
+            }
+            if ((b[j] == 0x41 || b[j] == 0x45) && b[j + 1] == 0x0F && b[j + 2] == 0x10 && ModLen(b + j + 3))
+                j += 3 + ModLen(b + j + 3);                 // movups xmm, [r10+disp]
+            else if (b[j] == 0x49 && b[j + 1] == 0xC7 && !(b[j + 2] & 0x38) && ModLen(b + j + 2))
+                j += 2 + ModLen(b + j + 2) + 4;             // mov qword [r10+disp], imm32
+            else break;
+        }
+    }
+    return dropped;
+}
+
+"""
+i = s.index(b"static void PromoteHotSites() noexcept {")
+d = s.index(b"std::memcpy(trampoline, buffer.data(), buffer.size());")
+import re
+heads = [m.start() for m in re.finditer(rb"(?m)^static [^\r\n=;]*\([^;]*?$", s[:d])]
+h = heads[-1]
+s = s[:h] + helper.encode().replace(b"\n", nl) + s[h:]
+rep("    std::memcpy(trampoline, buffer.data(), buffer.size());\n", "    std::memcpy(trampoline, buffer.data(), buffer.size());\n    if (g_dropDeadInserts) DropDeadYmmInserts(static_cast<uint8_t*>(static_cast<void*>(trampoline)), buffer.size());\n")
+rep('    g_shortJmp = static_cast<int>(GetPrivateProfileIntW(L"rcjit", L"ShortJmp", 1, ini));\n', '    g_shortJmp = static_cast<int>(GetPrivateProfileIntW(L"rcjit", L"ShortJmp", 1, ini));\n    g_dropDeadInserts = static_cast<int>(GetPrivateProfileIntW(L"rcjit", L"DropDeadInserts", 1, ini));\n')
 open('RuntimeCompatJIT.cpp','wb').write(s)
 PY
 ) || echo "WARNING: the patch no longer fits the translator's source; building it unpatched"
