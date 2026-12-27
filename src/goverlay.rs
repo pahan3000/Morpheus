@@ -650,7 +650,8 @@ pub fn prepare(g: &Game, t: &GameToggles, _mh_conf: Option<&Path>) -> Prepared {
     // HLX FSR 4 / Helix DLSS / DittoSR are OptiScaler add-ons (Stable or Nightly build): with another upscaler type
     // they are ignored. DittoSR on the HelixSR type stopped games from booting, so a saved choice is dropped too
     // (the cleanup below then takes its DLL and ini keys out of the game).
-    if t.upscaler != Upscaler::Optiscaler {
+    let helix_fsr4 = t.upscaler == Upscaler::HelixSr && crate::hlx::fsr_mode(&opti.hlx_fsr4).is_some();
+    if t.upscaler != Upscaler::Optiscaler && !helix_fsr4 {
         opti.hlx_fsr4 = None;
     }
     default_upscaler(t.upscaler, &mut opti);
@@ -788,7 +789,7 @@ pub fn prepare(g: &Game, t: &GameToggles, _mh_conf: Option<&Path>) -> Prepared {
 /// What "Default" means for the ini's upscaler. HelixSR's DLSS runs on GPUs without native DLSS, so its
 /// default is DLSS. The other types cannot count on that and leave the ini as it is.
 fn default_upscaler(u: Upscaler, opti: &mut crate::optiini::OptiIni) {
-    if u == Upscaler::HelixSr && opti.upscaler.is_none() {
+    if u == Upscaler::HelixSr && opti.upscaler.is_none() && crate::hlx::fsr_mode(&opti.hlx_fsr4).is_none() {
         opti.upscaler = Some("dlss".into());
     }
 }

@@ -779,6 +779,8 @@ fn opti_ini_ui(ui: &mut egui::Ui, scope: &str, up: Upscaler, o: &mut crate::opti
         changed |= opti_choice_or(ui, scope, "up", "Upscaler:", &mut o.upscaler, oi::UPSCALERS, unset);
         if up == Upscaler::Optiscaler {
         changed |= opti_choice(ui, scope, "hlx", "Upscaler add-on:", &mut o.hlx_fsr4, oi::HLX_FSR4);
+        } else if up == Upscaler::HelixSr {
+            changed |= opti_choice(ui, scope, "hlx", "Upscaler add-on:", &mut o.hlx_fsr4, oi::HLX_FSR4_HELIXSR);
         }
         changed |= opti_number(ui, "Override sharpness", &mut o.sharpness, 0.5, 0.0..=1.0, 0.01);
         let mut r = o.ratios;

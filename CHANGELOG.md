@@ -104,6 +104,11 @@ A small game launcher for Linux (Rust + egui). First version:
     `localconfig.vdf.morpheus-backup` before the first change.
   - Saved in `~/.config/morpheus/launch_options.json`; what Morpheus wrote in `steam_applied.json`.
 
+## Experimental preset, HLX FSR 4 for HelixSR
+
+- RCJIT: "Legacy" preset replaced by "Experimental".
+- HelixSR: HLX FSR 4 and HLX FSR 4 Full can be chosen as upscaler add-on.
+
 ## GPU booster switch and RCJIT preset
 
 - Settings → Maintenance → GPU booster: remove or restore CachyOS's GPU Boosters.

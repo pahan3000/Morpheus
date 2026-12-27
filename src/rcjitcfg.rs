@@ -76,6 +76,8 @@ pub struct RcjitOpts {
     pub drop_dead_inserts: bool,
     /// FastVex=  translate common AVX2 operations with AVX1 only
     pub fast_vex: bool,
+    /// Experimental=  try translator changes that are not proven yet
+    pub experimental: bool,
 }
 
 impl Default for RcjitOpts {
@@ -105,6 +107,7 @@ impl Default for RcjitOpts {
             short_jmp: true,
             drop_dead_inserts: true,
             fast_vex: true,
+            experimental: false,
         }
     }
 }
@@ -141,6 +144,7 @@ impl RcjitOpts {
             short_jmp: true,
             drop_dead_inserts: true,
             fast_vex: true,
+            experimental: false,
         }
     }
 
@@ -156,9 +160,10 @@ impl RcjitOpts {
         }
     }
 
-    /// The minimal config of the original rcjit.zip (game is told AVX2 exists, no profiles).
-    pub fn legacy() -> Self {
-        RcjitOpts { boost_priority: 2, ..Self::dll_defaults() }
+    /// The "Experimental" preset: Recommended plus translator changes that are still being tried.
+    /// New, risky work is switched on by `experimental` only, so the other presets never get it.
+    pub fn experimental() -> Self {
+        RcjitOpts { experimental: true, ..Self::recommended() }
     }
 
     /// Key/value pairs this struct manages, in the order they are written.
@@ -188,6 +193,7 @@ impl RcjitOpts {
             ("ShortJmp", b(self.short_jmp)),
             ("DropDeadInserts", b(self.drop_dead_inserts)),
             ("FastVex", b(self.fast_vex)),
+            ("Experimental", b(self.experimental)),
         ]
     }
 
@@ -219,6 +225,7 @@ impl RcjitOpts {
                 "shortjmp" => o.short_jmp = truthy(&v),
                 "dropdeadinserts" => o.drop_dead_inserts = truthy(&v),
                 "fastvex" => o.fast_vex = truthy(&v),
+                "experimental" => o.experimental = truthy(&v),
                 _ => {}
             }
         }
@@ -229,7 +236,8 @@ impl RcjitOpts {
     pub fn summary(&self) -> String {
         let avx = if self.spoof_avx2 { "AVX2 reported" } else { "AVX1 only" };
         let prof = if self.force_profiles.trim().is_empty() { "no profiles" } else { "SSE profiles on" };
-        format!("{avx}, {prof}, FMA mode {}", self.fma_mode)
+        let exp = if self.experimental { ", experimental" } else { "" };
+        format!("{avx}, {prof}, FMA mode {}{exp}", self.fma_mode)
     }
 
     /// The profile names as a list.
@@ -502,11 +510,11 @@ fn options_body(ui: &mut egui::Ui, o: &mut RcjitOpts) -> bool {
             ch = true;
         }
         if ui
-            .button("Legacy (old zip)")
-            .on_hover_text("What the first rcjit.zip did: the game is told AVX2 exists, no profiles. AVX2 translation is incomplete, so rendering can break.")
+            .button("Experimental")
+            .on_hover_text("Recommended plus changes still being tried. It can crash or draw wrong; go back to Recommended if it does. Right now there is nothing extra in it yet.")
             .clicked()
         {
-            *o = RcjitOpts::legacy();
+            *o = RcjitOpts::experimental();
             ch = true;
         }
     });
@@ -630,7 +638,7 @@ mod tests {
 
     #[test]
     fn render_then_parse_round_trips() {
-        for o in [RcjitOpts::default(), RcjitOpts::legacy(), RcjitOpts { spoof_cpuid: 2, spoof_sites: "0x1;0x2".into(), fma_mode: 2, ud_skip: true, ..RcjitOpts::default() }] {
+        for o in [RcjitOpts::default(), RcjitOpts::experimental(), RcjitOpts { spoof_cpuid: 2, spoof_sites: "0x1;0x2".into(), fma_mode: 2, ud_skip: true, ..RcjitOpts::default() }] {
             let text = merge_into("", &o);
             assert_eq!(RcjitOpts::from_text(&text), o, "text was:\n{text}");
         }
@@ -714,7 +722,7 @@ mod tests {
     #[test]
     fn default_is_not_saved() {
         assert!(is_default(&RcjitOpts::default()));
-        assert!(!is_default(&RcjitOpts::legacy()));
+        assert!(!is_default(&RcjitOpts::experimental()));
     }
 
     #[test]

@@ -182,6 +182,12 @@ pub const HLX_FSR4: Choices = &[
     // Off, even when the global options have an add-on set ("Default" would inherit it).
     ("None", "none"),
 ];
+/// The add-ons offered with the HelixSR type (DittoSR there stops games from booting).
+pub const HLX_FSR4_HELIXSR: Choices = &[
+    ("HLX FSR 4", crate::hlx::STANDARD),
+    ("HLX FSR 4 Full", crate::hlx::FULL),
+    ("None", "none"),
+];
 pub const OPTI_CHANNEL: Choices = &[("Stable", "stable"), ("Nightly (bleeding edge)", "nightly")];
 
 /// GOverlay's `OPT_CHANNEL` for a channel choice (0 = stable, 1 = edge); `None` = leave what GOverlay has.
