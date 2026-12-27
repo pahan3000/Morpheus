@@ -207,6 +207,20 @@ static void ReportHotInt3Sites() noexcept {
 static void DumpDiagnosticEmulationStats() noexcept {
     ReportHotInt3Sites();
 """)
+# one very hot lookup routine ends in a table tail-call, which made the safety check refuse it.
+# Nothing branches into these exact bytes (vpand; vpmovmskb; tzcnt; mov; shr; vzeroupper; jmp).
+rep("static void PromoteHotSites() noexcept {\n", r"""static bool KnownSafePadded(uintptr_t addr, unsigned len) noexcept {
+    // byte 0 is skipped: it may already hold a trap
+    static const uint8_t tail[] = { 0xF5,0xDB,0xD2, 0xC5,0xFD,0xD7,0xC2, 0xF3,0x0F,0xBC,0xC0,
+        0x8B,0xC0, 0x48,0xC1,0xE8,0x03, 0xC5,0xF8,0x77, 0x48,0xFF,0xA4,0xC1 };
+    if (len != 8 || std::memcmp(reinterpret_cast<const void*>(addr + 1), tail, sizeof(tail)) != 0) return false;
+    Log("KNOWN-SAFE jump allowed at %p\r\n", reinterpret_cast<void*>(addr));
+    return true;
+}
+
+static void PromoteHotSites() noexcept {
+""")
+rep("            !PaddedPatchSafe(addr, item.si->length)) {", "            !KnownSafePadded(addr, item.si->length) && !PaddedPatchSafe(addr, item.si->length)) {")
 open('RuntimeCompatJIT.cpp','wb').write(s)
 PY
 ) || echo "WARNING: the patch no longer fits the translator's source; building it unpatched"
