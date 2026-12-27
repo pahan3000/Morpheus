@@ -11,6 +11,7 @@ enum Tab {
     General,
     Links,
     Installation,
+    Trainer,
 }
 
 enum Msg {
@@ -227,12 +228,18 @@ impl App {
             }
         }
         let (mut open, mut save, mut cancel) = (true, false, false);
+        let entry = self.entries.iter().find(|e| e.key() == d.key).cloned();
+        let trainer_on = self.settings.data.overlay.trainer_button;
+        let mut acts: Vec<Action> = Vec::new();
         let screen = ctx.content_rect().size();
         let (w, h) = ((screen.x - 80.0).clamp(520.0, 820.0), (screen.y - 140.0).clamp(300.0, 580.0));
         egui::Window::new("Edit Game Details").id(egui::Id::new("edit_game_details")).open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.set_width(w);
             ui.horizontal(|ui| {
-                for (t, label) in [(Tab::General, "General"), (Tab::Links, "Links"), (Tab::Installation, "Installation")] {
+                for (t, label) in [(Tab::General, "General"), (Tab::Links, "Links"), (Tab::Installation, "Installation"), (Tab::Trainer, "Trainer")] {
+                    if t == Tab::Trainer && (entry.is_none() || !trainer_on) {
+                        continue;
+                    }
                     if ui.selectable_label(d.tab == t, RichText::new(label).size(15.0)).clicked() {
                         d.tab = t;
                     }
@@ -243,6 +250,11 @@ impl App {
                 Tab::General => general_tab(ui, &mut d, w),
                 Tab::Links => links_tab(ui, &mut d, w),
                 Tab::Installation => install_tab(ui, ctx, &mut d, w),
+                Tab::Trainer => {
+                    if let Some(entry) = &entry {
+                        super::trainer_section(ui, entry, &mut acts);
+                    }
+                }
             };
                 follow_focus(ui);
             });
@@ -265,6 +277,11 @@ impl App {
                 });
             });
         });
+        for a in acts {
+            if let Action::Trainer(k, op) = a {
+                self.trainer_op(&k, op);
+            }
+        }
         if !open || cancel {
             return;
         }

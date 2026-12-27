@@ -77,36 +77,44 @@ pub(super) fn rows(key: &str, title: &str) -> (String, Vec<Row>) {
     (status, r)
 }
 
-/// Draws the panel; returns the row that was clicked, or `usize::MAX` for Back.
-pub(super) fn draw(ctx: &egui::Context, k: f32, p: Panel, status: &str, rows: &[Row], lit: bool, sel_fill: Color32) -> Option<usize> {
+/// Draws the panel where the main buttons are, as plain text rows (the extension's look). Returns the row
+/// that was clicked, or `usize::MAX` for Back.
+pub(super) fn draw(ui: &mut egui::Ui, k: f32, p: Panel, status: &str, rows: &[Row], lit: bool, sel_fill: Color32) -> Option<usize> {
     let mut click = None;
-    egui::Area::new(egui::Id::new("ov_trainer")).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).order(egui::Order::Foreground).show(ctx, |ui| {
-        super::ovwin::card_frame(24.0 * k, k).show(ui, |ui| {
-            ui.set_width(520.0 * k);
-            ui.label(RichText::new("Trainer").size(28.0 * k).strong().color(Color32::WHITE));
-            ui.label(RichText::new(status).size(15.0 * k).color(Color32::LIGHT_GRAY));
-            if rows.iter().any(|r| matches!(r, Row::Cheat(..))) {
-                ui.label(RichText::new("Cheats are switched when the overlay closes. Type values in the trainer.").size(14.0 * k).color(Color32::GRAY));
+    super::ovwin::card_frame(24.0 * k, k).show(ui, |ui| {
+        let w = 312.0 * k;
+        ui.set_width(w);
+        ui.spacing_mut().item_spacing.y = 4.0 * k;
+        let line = |ui: &mut egui::Ui, text: String, size: f32, sel: bool| {
+            let font = super::bold_font(size * k);
+            let galley = ui.painter().layout(text, font, Color32::WHITE, w - 16.0 * k);
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, galley.size().y + 16.0 * k), egui::Sense::click());
+            if sel {
+                ui.painter().rect_filled(rect, 8.0 * k, sel_fill);
+            } else if resp.hovered() {
+                ui.painter().rect_filled(rect, 8.0 * k, Color32::from_white_alpha(14));
             }
-            egui::ScrollArea::vertical().max_height(600.0 * k).show(ui, |ui| {
-                for (i, row) in rows.iter().enumerate() {
-                    let sel = lit && i == p.sel;
-                    let text = RichText::new(row.text(p.armed)).size(19.0 * k).color(Color32::WHITE);
-                    let mut b = egui::Button::new(text).min_size(egui::vec2(500.0 * k, 40.0 * k));
-                    if sel {
-                        b = b.fill(sel_fill);
-                    }
-                    let resp = ui.add(b);
-                    if sel && p.scroll {
-                        resp.scroll_to_me(None);
-                    }
-                    if resp.clicked() {
-                        click = Some(i);
-                    }
+            ui.painter().galley(egui::pos2(rect.left() + 8.0 * k, rect.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
+            resp
+        };
+        if line(ui, "← Back".into(), 21.0, false).clicked() {
+            click = Some(usize::MAX);
+        }
+        ui.label(RichText::new(status).size(16.0 * k).color(Color32::from_gray(0xD0)));
+        ui.add_space(6.0 * k);
+        egui::ScrollArea::vertical().max_height(528.0 * k).show(ui, |ui| {
+            for (i, row) in rows.iter().enumerate() {
+                if matches!(row, Row::AllOff) {
+                    ui.label(RichText::new("Cheats are switched when the overlay closes. Type values in the trainer.").size(14.0 * k).color(Color32::GRAY));
                 }
-            });
-            if ui.button(RichText::new("← Back").size(17.0 * k)).clicked() {
-                click = Some(usize::MAX);
+                let sel = lit && i == p.sel;
+                let resp = line(ui, row.text(p.armed), 19.0, sel);
+                if sel && p.scroll {
+                    resp.scroll_to_me(None);
+                }
+                if resp.clicked() {
+                    click = Some(i);
+                }
             }
         });
     });

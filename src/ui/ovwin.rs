@@ -1292,16 +1292,16 @@ impl App {
                 });
             });
 
-            if let (Some(p), Some((status, rows))) = (trainer, &trainer_rows) {
-                trainer_click = super::ovtrainer::draw(ctx, k, p, status, rows, lit, opal().menu_sel);
-            }
-
             let menu_focus = |i: usize| lit && focus.zone == OvZone::Menu && focus.menu == i && !ov_has_browser;
 
             // ---- left column: Suspend / Exit Game, then the achievements card
             egui::Area::new(egui::Id::new("ov_menu")).fixed_pos(at(46.0, 144.0)).order(egui::Order::Foreground).show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = snap(20.0 * k);
                 // 24 around, buttons 312 x 84 with 24 between: the reference's 20 / 260 x 70 / 20 at 1.2x
+                if let (Some(p), Some((status, rows))) = (trainer, &trainer_rows) {
+                    // the trainer takes the main buttons' place
+                    trainer_click = super::ovtrainer::draw(ui, k, p, status, rows, lit, opal().menu_sel);
+                } else {
                 card_frame(snap(24.0 * k), k).show(ui, |ui| {
                     let (btn_w, btn_h) = (snap(312.0 * k), snap(84.0 * k));
                     ui.set_width(btn_w);
@@ -1336,6 +1336,7 @@ impl App {
                         }
                     }
                 });
+                }
 
                 // Achievements card laid out like the Playnite overlay's (everything there x 1.2): a small icon at
                 // the left; beside it the header, the name, the description, the rarity, then the count and a slim bar.

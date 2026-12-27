@@ -8649,63 +8649,81 @@ fn hltb_hours(secs: u64) -> String {
 }
 
 /// The details page's trainer line: what the game has, and find / import / start it.
-fn trainer_strip(ui: &mut egui::Ui, entry: &Entry, actions: &mut Vec<Action>) {
+fn trainer_section(ui: &mut egui::Ui, entry: &Entry, actions: &mut Vec<Action>) {
     let key = entry.key();
     let info = crate::trainer::get(&key);
+    let busy = crate::trainer::downloading(&key);
     let mut op: Option<TrainerOp> = None;
-    egui::Frame::NONE.fill(Color32::from_white_alpha(9)).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
-            ui.label(RichText::new("TRAINER").size(12.5).color(pal().text_dim));
-            match &info {
-                Some(i) => {
-                    ui.label(RichText::new(i.label()).size(13.5).color(pal().text));
-                    if ui.button("Start").on_hover_text("Runs it in this game's own Proton prefix. Start the game first, most trainers look for its window.").clicked() {
-                        op = Some(TrainerOp::Start);
-                    }
-                    let mut auto = i.auto;
-                    if ui.checkbox(&mut auto, "Start with the game").changed() {
-                        crate::trainer::set_auto(&key, auto, i.delay_s);
-                    }
-                    if i.auto {
-                        let mut d = i.delay_s;
-                        if ui.add(egui::DragValue::new(&mut d).range(0..=crate::trainer::MAX_DELAY).suffix(" s")).on_hover_text("How long after Play it starts").changed() {
-                            crate::trainer::set_auto(&key, true, d);
-                        }
-                    }
-                }
-                None => {
-                    ui.label(RichText::new("none yet").size(13.5).color(pal().text_dim));
-                }
+    ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
+    ui.label(match &info {
+        _ if busy => "Downloading…".to_string(),
+        Some(i) => i.label(),
+        None => "No trainer downloaded for this game.".to_string(),
+    });
+    if let Some(i) = &info {
+        let mut auto = i.auto;
+        if toggle_row(ui, &mut auto, "Start with the game").changed() {
+            crate::trainer::set_auto(&key, auto, i.delay_s);
+        }
+        if i.auto {
+            let mut d = i.delay_s;
+            if ui.add(egui::DragValue::new(&mut d).range(0..=crate::trainer::MAX_DELAY).suffix(" s after Play")).changed() {
+                crate::trainer::set_auto(&key, true, d);
             }
-            if crate::trainer::downloading(&key) {
-                ui.spinner();
-                ui.label(RichText::new("downloading…").size(13.5).color(pal().text_dim));
-                return;
-            }
-            if ui.button(if info.is_some() { "Update" } else { "Download" }).on_hover_text("Gets the newest trainer for this game from flingtrainer.com and sets it up").clicked() {
-                op = Some(TrainerOp::Download);
-            }
-            if ui.button("Find on FLiNG").on_hover_text("Opens FLiNG's search for this game in your browser").clicked() {
-                op = Some(TrainerOp::Find);
-            }
-            if ui.button(if info.is_some() { "Replace…" } else { "Import…" }).on_hover_text("Pick the .zip / .rar / .7z / .exe you downloaded").clicked() {
-                op = Some(TrainerOp::Import);
-            }
-            if info.is_some() {
-                if ui.button("Folder").on_hover_text("Open the trainer's folder").clicked() {
-                    op = Some(TrainerOp::OpenFolder);
-                }
-                if ui.button("Remove").clicked() {
-                    op = Some(TrainerOp::Remove);
-                }
-            }
-        });
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        if busy {
+            ui.spinner();
+            return;
+        }
+        if ui.button(if info.is_some() { "Update from FLiNG" } else { "Download from FLiNG" }).clicked() {
+            op = Some(TrainerOp::Download);
+        }
+        if ui.button("Find on FLiNG").clicked() {
+            op = Some(TrainerOp::Find);
+        }
+        if ui.button("Import file…").clicked() {
+            op = Some(TrainerOp::Import);
+        }
         if info.is_some() {
-            ui.label(RichText::new("Single-player only. Online games may ban you.").small().color(pal().text_dim));
+            if ui.button("Start trainer").on_hover_text("Start the game first, most trainers look for its window.").clicked() {
+                op = Some(TrainerOp::Start);
+            }
+            if ui.button("Remove trainer").clicked() {
+                op = Some(TrainerOp::Remove);
+            }
+            if ui.button("Folder").clicked() {
+                op = Some(TrainerOp::OpenFolder);
+            }
         }
     });
+    let list = crate::trainercheats::list(&key, entry.name());
+    if !list.is_empty() {
+        ui.label(RichText::new("Cheats are switched when the overlay closes. Numbers are saved for you to type into the trainer.").small().color(pal().text_dim));
+        let mut saved = crate::trainercheats::load(&key);
+        let mut changed = false;
+        for c in list {
+            let mut on = saved.on.contains(&c.keys);
+            if toggle_row(ui, &mut on, c.name.clone()).changed() {
+                if on { saved.on.insert(c.keys.clone()); } else { saved.on.remove(&c.keys); }
+                changed = true;
+            }
+            if let Some(default) = c.default {
+                let mut v = *saved.values.get(&c.keys).unwrap_or(&default);
+                if ui.add_sized([110.0, 28.0], egui::DragValue::new(&mut v).range(0.0..=99_999_999.0)).changed() {
+                    saved.values.insert(c.keys.clone(), v);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            crate::trainercheats::save(&key, &saved);
+        }
+    }
+    if info.is_some() {
+        ui.label(RichText::new("Single-player only. Online games may ban you.").small().color(pal().text_dim));
+    }
     if let Some(op) = op {
         actions.push(Action::Trainer(key, op));
     }
@@ -11089,7 +11107,7 @@ impl App {
             .max_width((ctx.content_rect().width() - 40.0).max(300.0))
             .resizable(true)
             .show(ctx, |ui| {
-                trainer_strip(ui, &entry, &mut acts);
+                egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 220.0).max(200.0)).show(ui, |ui| trainer_section(ui, &entry, &mut acts));
                 ui.add_space(6.0);
                 ui.label(RichText::new(format!("If it does not start, see {}", crate::launch::trainer_log_path().display())).small().color(pal().text_dim));
                 ui.add_space(8.0);

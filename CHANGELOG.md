@@ -104,6 +104,11 @@ A small game launcher for Linux (Rust + egui). First version:
     `localconfig.vdf.morpheus-backup` before the first change.
   - Saved in `~/.config/morpheus/launch_options.json`; what Morpheus wrote in `steam_applied.json`.
 
+## Unreleased: trainer layout
+
+- The overlay's trainer panel takes the place of the main buttons, with plain text rows like the Playnite overlay.
+- Trainer section with cheat switches in the Edit Game window (Trainer tab) and the trainer window.
+
 ## Unreleased: the rest of the Playnite overlay's settings
 
 - Fixed: the mouse did not work in the in-game overlay with a controller connected.
