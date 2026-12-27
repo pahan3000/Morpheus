@@ -267,6 +267,203 @@ PY
 ) || echo "WARNING: the patch no longer fits the translator's source; building it unpatched"
 rm -f obj/src_RuntimeCompatJIT_RuntimeCompatJIT.cpp.o   # always recompile after patching
 
+# Sandy/Ivy Bridge: common AVX2 operations translated with AVX1 only (no AVX/SSE state switches,
+# no spills through legacy SSE). FastVex=0 under [rcjit] in rcjit.ini turns it off.
+cat > src/RuntimeCompatJIT/fastvex.h <<'FASTVEX'
+// Pure-VEX translations for Sandy/Ivy Bridge: no legacy SSE, so no AVX<->SSE state switches.
+#pragma once
+namespace fastvex {
+using namespace asmjit;
+using x86::Xmm; using x86::Ymm;
+
+inline int VecId(const ZydisDecodedOperand& o) {
+    if (o.type != ZYDIS_OPERAND_TYPE_REGISTER) return -1;
+    if (o.reg.value >= ZYDIS_REGISTER_XMM0 && o.reg.value <= ZYDIS_REGISTER_XMM15) return int(o.reg.value - ZYDIS_REGISTER_XMM0);
+    if (o.reg.value >= ZYDIS_REGISTER_YMM0 && o.reg.value <= ZYDIS_REGISTER_YMM15) return int(o.reg.value - ZYDIS_REGISTER_YMM0);
+    return -1;
+}
+inline int Gpr64(ZydisRegister r) { return r >= ZYDIS_REGISTER_RAX && r <= ZYDIS_REGISTER_R15 ? int(r - ZYDIS_REGISTER_RAX) : -1; }
+
+inline bool MakeMem(const ZydisDecodedInstruction& in, const ZydisDecodedOperand& o, uint64_t rip, int pushed, x86::Mem& out) {
+    const auto& m = o.mem;
+    if (o.type != ZYDIS_OPERAND_TYPE_MEMORY || in.address_width != 64 ||
+        m.segment == ZYDIS_REGISTER_FS || m.segment == ZYDIS_REGISTER_GS) return false;
+    const int64_t disp = m.disp.value;
+    if (m.base == ZYDIS_REGISTER_RIP) {
+        out = x86::ptr(uint64_t(rip + in.length + disp));
+        out.setRel();
+        return true;
+    }
+    const int b = Gpr64(m.base), i = Gpr64(m.index);
+    if ((m.base != ZYDIS_REGISTER_NONE && b < 0) || (m.index != ZYDIS_REGISTER_NONE && i < 0) || b < 0) return false;
+    const int64_t d = disp + (b == 4 ? pushed : 0);
+    if (d < INT32_MIN || d > INT32_MAX) return false;
+    uint32_t shift = m.scale == 8 ? 3 : m.scale == 4 ? 2 : m.scale == 2 ? 1 : 0;
+    out = i < 0 ? x86::ptr(x86::gpq(b), int32_t(d)) : x86::ptr(x86::gpq(b), x86::gpq(i), shift, int32_t(d));
+    return true;
+}
+
+struct Scratch {   // up to three vector registers, saved as full YMM on the stack
+    int r[3]{}; int n = 0;
+    Scratch(x86::Assembler& a, int count, int u0, int u1, int u2) : n(count) {
+        for (int c = 0, k = 0; k < n; ++c) if (c != u0 && c != u1 && c != u2) r[k++] = c;
+        if (!n) return;
+        a.lea(x86::rsp, x86::ptr(x86::rsp, -32 * n));
+        for (int k = 0; k < n; ++k) a.vmovdqu(x86::ptr(x86::rsp, 32 * k), x86::ymm(r[k]));
+    }
+    void restore(x86::Assembler& a) {
+        if (!n) return;
+        for (int k = 0; k < n; ++k) a.vmovdqu(x86::ymm(r[k]), x86::ptr(x86::rsp, 32 * k));
+        a.lea(x86::rsp, x86::ptr(x86::rsp, 32 * n));
+    }
+};
+
+inline x86::Inst::Id Id(const char* name) { return x86::Inst::Id(InstAPI::stringToInstId(Arch::kX64, name, strlen(name))); }
+
+inline bool Emit(x86::Assembler& a, const ZydisDecodedInstruction& in, const ZydisDecodedOperand* ops,
+                 uint64_t rip, bool fastPs, bool fastPd) {
+    if (in.encoding != ZYDIS_INSTRUCTION_ENCODING_VEX) return false;
+    const char* name = ZydisMnemonicGetString(in.mnemonic);
+    if (!name) return false;
+    const bool wide = in.avx.vector_length == 256;
+    const int d = VecId(ops[0]);
+
+    // ---- logic: AVX1 already has the 256-bit float forms ----
+    const char* logic = !strcmp(name, "vpand") ? "vandps" : !strcmp(name, "vpor") ? "vorps" :
+                        !strcmp(name, "vpxor") ? "vxorps" : !strcmp(name, "vpandn") ? "vandnps" : nullptr;
+    if (logic && wide) {
+        const int s1 = VecId(ops[1]), s2 = VecId(ops[2]);
+        if (d < 0 || s1 < 0) return false;
+        if (s2 >= 0) { a.emit(Id(logic), x86::ymm(d), x86::ymm(s1), x86::ymm(s2)); return true; }
+        x86::Mem m;
+        if (!MakeMem(in, ops[2], rip, 0, m)) return false;
+        m.setSize(32);
+        a.emit(Id(logic), x86::ymm(d), x86::ymm(s1), m);
+        return true;
+    }
+
+    // ---- integer operations: two 128-bit halves ----
+    static const char* const split[] = {
+        "vpaddb","vpaddw","vpaddd","vpaddq","vpsubb","vpsubw","vpsubd","vpsubq",
+        "vpcmpeqb","vpcmpeqw","vpcmpeqd","vpcmpeqq","vpcmpgtb","vpcmpgtw","vpcmpgtd","vpcmpgtq",
+        "vpminsb","vpminsw","vpminsd","vpminub","vpminuw","vpminud",
+        "vpmaxsb","vpmaxsw","vpmaxsd","vpmaxub","vpmaxuw","vpmaxud","vpmullw","vpmulld","vpshufb" };
+    for (const char* s : split) {
+        if (strcmp(name, s)) continue;
+        const int s1 = VecId(ops[1]), s2 = VecId(ops[2]);
+        if (!wide || d < 0 || s1 < 0) return false;
+        x86::Mem m;
+        if (s2 < 0 && !MakeMem(in, ops[2], rip, 96, m)) return false;
+        Scratch t(a, 3, d, s1, s2);
+        const Xmm hi = x86::xmm(t.r[0]), other = x86::xmm(t.r[1]);
+        int src2 = s2;
+        if (s2 < 0) { src2 = t.r[2]; m.setSize(32); a.vmovdqu(x86::ymm(src2), m); }
+        a.vextractf128(hi, x86::ymm(s1), 1);
+        a.vextractf128(other, x86::ymm(src2), 1);
+        a.emit(Id(s), hi, hi, other);
+        a.emit(Id(s), x86::xmm(d), x86::xmm(s1), x86::xmm(src2));
+        a.vinsertf128(x86::ymm(d), x86::ymm(d), hi, 1);
+        t.restore(a);
+        return true;
+    }
+
+    // ---- broadcasts ----
+    const int bits = !strcmp(name, "vpbroadcastb") ? 8 : !strcmp(name, "vpbroadcastw") ? 16 :
+                     (!strcmp(name, "vpbroadcastd") || !strcmp(name, "vbroadcastss")) ? 32 :
+                     (!strcmp(name, "vpbroadcastq") || !strcmp(name, "vbroadcastsd")) ? 64 : 0;
+    if (bits) {
+        if (d < 0) return false;
+        const Xmm x = x86::xmm(d);
+        int s = VecId(ops[1]);
+        if (s < 0) {
+            x86::Mem m;
+            if (!MakeMem(in, ops[1], rip, 0, m)) return false;
+            m.setSize(bits / 8);
+            if (bits == 8) a.vpinsrb(x, x, m, 0);
+            else if (bits == 16) a.vpinsrw(x, x, m, 0);
+            else if (bits == 32) a.vmovd(x, m);
+            else a.vmovq(x, m);
+            s = d;
+        }
+        const Xmm sx = x86::xmm(s);
+        if (bits == 8) { a.vpunpcklbw(x, sx, sx); a.vpshuflw(x, x, 0); a.vpunpcklqdq(x, x, x); }
+        else if (bits == 16) { a.vpshuflw(x, sx, 0); a.vpunpcklqdq(x, x, x); }
+        else if (bits == 32) a.vpshufd(x, sx, 0);
+        else a.vpunpcklqdq(x, sx, sx);
+        if (wide) a.vinsertf128(x86::ymm(d), x86::ymm(d), x, 1);
+        return true;
+    }
+
+    if (!strcmp(name, "vpmovmskb") && wide) {
+        const int s = VecId(ops[1]);
+        const int g = ops[0].reg.value >= ZYDIS_REGISTER_EAX && ops[0].reg.value <= ZYDIS_REGISTER_R15D
+                          ? int(ops[0].reg.value - ZYDIS_REGISTER_EAX)
+                          : Gpr64(ops[0].reg.value);
+        if (s < 0 || g < 0 || g == 4) return false;
+        const x86::Gp tmp = x86::gpd(g == 0 ? 1 : 0);
+        Scratch t(a, 1, s, -1, -1);
+        a.pushfq(); a.push(tmp.r64());
+        a.vextractf128(x86::xmm(t.r[0]), x86::ymm(s), 1);
+        a.vpmovmskb(tmp, x86::xmm(t.r[0]));
+        a.vpmovmskb(x86::gpd(g), x86::xmm(s));
+        a.shl(tmp, 16);
+        a.or_(x86::gpd(g), tmp);
+        a.pop(tmp.r64()); a.popfq();
+        t.restore(a);
+        return true;
+    }
+
+    // ---- FMA: only the cases the translator already does as non-fused mul+add ----
+    const bool dbl = !strcmp(name, "vfmadd132pd") || !strcmp(name, "vfmadd213pd") || !strcmp(name, "vfmadd231pd");
+    const bool sgl = !strcmp(name, "vfmadd132ps") || !strcmp(name, "vfmadd213ps") || !strcmp(name, "vfmadd231ps");
+    if (!((sgl && fastPs) || (dbl && fastPd))) return false;
+    const char* p = name + 6;                          // "132ps"
+    const int s2 = VecId(ops[1]), s3 = VecId(ops[2]);
+    if (d < 0 || s2 < 0) return false;
+    x86::Mem m;
+    if (s3 < 0 && !MakeMem(in, ops[2], rip, 64, m)) return false;
+    const bool w = wide;
+    Scratch t(a, 2, d, s2, s3);
+    int third = s3;
+    if (s3 < 0) {
+        third = t.r[1];
+        if (w) { m.setSize(32); a.vmovups(x86::ymm(third), m); }
+        else { m.setSize(16); a.vmovups(x86::xmm(third), m); }
+    }
+    const bool f132 = !strncmp(p, "132", 3), f213 = !strncmp(p, "213", 3);
+    const int ma = f132 ? d : s2, mb = f132 ? third : f213 ? d : third, c = f132 ? s2 : f213 ? third : d;
+    const int r = t.r[0];
+    const char* mul = dbl ? "vmulpd" : "vmulps";
+    const char* add = dbl ? "vaddpd" : "vaddps";
+    if (w) {
+        a.emit(Id(mul), x86::ymm(r), x86::ymm(ma), x86::ymm(mb));
+        a.emit(Id(add), x86::ymm(r), x86::ymm(r), x86::ymm(c));
+        a.vmovaps(x86::ymm(d), x86::ymm(r));
+    } else {
+        a.emit(Id(mul), x86::xmm(r), x86::xmm(ma), x86::xmm(mb));
+        a.emit(Id(add), x86::xmm(r), x86::xmm(r), x86::xmm(c));
+        a.vmovaps(x86::xmm(d), x86::xmm(r));
+    }
+    t.restore(a);
+    return true;
+}
+}
+FASTVEX
+(cd src/RuntimeCompatJIT && python3 - <<'PY'
+s = open('RuntimeCompatJIT.cpp', 'rb').read()
+nl = b'\r\n' if b'\r\n' in s else b'\n'
+def rep(a, b):
+    global s
+    a = a.encode().replace(b'\n', nl); b = b.encode().replace(b'\n', nl)
+    assert s.count(a) == 1, (a, s.count(a)); s = s.replace(a, b)
+rep("class RuntimeEmitter {", "static int g_fastVex = 1;\nstatic volatile LONG g_fastVexSnippets = 0;\n#include \"fastvex.h\"\n\nclass RuntimeEmitter {")
+rep("        m_traceAux = -1;\n        int yd = -1;\n", "        m_traceAux = -1;\n        if (g_hostAvx && g_fastVex && ops.size() >= 2 &&\n            fastvex::Emit(a, inst, ops.data(), origRIP, g_fmaMode == 1, g_fastFmaDouble != 0)) {\n            InterlockedIncrement(&g_fastVexSnippets);\n            return true;\n        }\n        int yd = -1;\n")
+rep('    g_fastFmaDouble = static_cast<int>(GetPrivateProfileIntW(L"rcjit", L"FastFmaDouble", 0, ini));\n', '    g_fastFmaDouble = static_cast<int>(GetPrivateProfileIntW(L"rcjit", L"FastFmaDouble", 0, ini));\n    g_fastVex = static_cast<int>(GetPrivateProfileIntW(L"rcjit", L"FastVex", 1, ini));\n')
+rep("static void DumpDiagnosticEmulationStats() noexcept {\n", "static void DumpDiagnosticEmulationStats() noexcept {\n    Log(\"FASTVEX snippets=%ld enabled=%d\\r\\n\", static_cast<long>(g_fastVexSnippets), g_fastVex);\n")
+open('RuntimeCompatJIT.cpp', 'wb').write(s)
+PY
+) || echo "WARNING: the AVX1 fast translations no longer fit the translator's source; building without them"
+
 # injector source ships inside RCJITInject.7z
 if [ ! -f src/injector/RCJITInject.cpp ]; then
   mkdir -p src/injector
