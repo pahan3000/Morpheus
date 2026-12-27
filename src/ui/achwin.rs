@@ -223,9 +223,12 @@ impl App {
             Entry::Local(g) => runner::prefix_dir(&g.id),
         };
         let files = achievements::discover(&prefix, self.ach_dir(entry).as_deref(), &self.ach_store.over(&entry.key()).folder, appid);
+        // An emulator's save (RUNE, CODEX, ...) is listed even before its first unlock; Steam's cached
+        // schema is then only the list of names, not where the progress lives.
+        let emu = files.iter().any(|f| achievements::is_emulator_save(f));
         let mut out: Vec<String> = files
             .iter()
-            .filter(|f| !achievements::read_files(std::slice::from_ref(f)).0.is_empty() || achievements::is_steam_stats(f))
+            .filter(|f| achievements::is_emulator_save(f) || !achievements::read_files(std::slice::from_ref(f)).0.is_empty() || (!emu && achievements::is_steam_stats(f)))
             // Steam's stats folder holds every game's files: name the file there, the folder elsewhere
             .filter_map(|f| if achievements::is_steam_stats(f) { Some(f.display().to_string()) } else { f.parent().map(|p| p.display().to_string()) })
             .collect();

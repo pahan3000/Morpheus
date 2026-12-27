@@ -573,7 +573,7 @@ pub fn discover(prefix: &Path, game_dir: Option<&Path>, extra: &str, appid: Opti
 }
 
 /// A file in an emulator's / crack's save folder (OnlineFix, GSE / Goldberg, RUNE, CODEX).
-fn is_emulator_save(p: &Path) -> bool {
+pub fn is_emulator_save(p: &Path) -> bool {
     let t = p.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
     ["/onlinefix/", "/gse saves/", "/goldberg steamemu saves/", "/steam/rune/", "/steam/codex/"].iter().any(|m| t.contains(m))
 }

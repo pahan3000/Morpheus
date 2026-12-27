@@ -1,5 +1,8 @@
 # Changelog
 
+- **Ray tracing on Polaris.** New "RT performance" preset. "Emulates RT" now sets `RADV_EXPERIMENTAL` and `RADV_PERFTEST`, and there is a new
+  `radv_enable_float16_gfx8` tweak (both under Graphics). Gears of War: E-Day, DOOM: The Dark Ages and Indiana Jones get both switched on once.
+- **RUNE / CODEX achievements.** Manage Achievements now shows the emulator's save folder before the first unlock.
 A small game launcher for Linux (Rust + egui). First version:
 
 - **Steam library, display only.** Reads the installed games straight from Steam's own

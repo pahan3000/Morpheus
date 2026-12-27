@@ -207,7 +207,8 @@ pub const TWEAK_DEFS: &[TweakDef] = &[
     td("proton_log", "General", "PROTON_LOG=1", "Active Proton Logs", &[("PROTON_LOG", "1")]),
     td("obs_vkcapture", "General", "OBS_VKCAPTURE=1", "Activate Vulkan capture for OBS Studio", &[("OBS_VKCAPTURE", "1")]),
     td("discord_bridge", "General", "PROTON_DISCORD_BRIDGE=1", "[proton-cachyos] Enable Discord's Rich Presence.", &[("PROTON_DISCORD_BRIDGE", "1")]),
-    td("emulate_rt", "Graphics", "RADV_PERFTEST=rt,emulate_rt", "Emulates RT on older AMD GPUs", &[("RADV_PERFTEST", "rt,emulate_rt")]),
+    td("emulate_rt", "Graphics", "RADV_EXPERIMENTAL=emulate_rt RADV_PERFTEST=emulate_rt", "Emulates RT on older AMD GPUs", &[("RADV_EXPERIMENTAL", "emulate_rt"), ("RADV_PERFTEST", "emulate_rt")]),
+    td("float16_gfx8", "Graphics", "radv_enable_float16_gfx8=true", "[MESA] 16-bit float support on Polaris / GFX8, needed by some RT games", &[("radv_enable_float16_gfx8", "true")]),
     td("hide_nvidia_gpu", "Graphics", "PROTON_HIDE_NVIDIA_GPU=1", "Hide Nvidia GPU", &[("PROTON_HIDE_NVIDIA_GPU", "1")]),
     td("enable_nvapi", "Graphics", "PROTON_ENABLE_NVAPI=1", "Force enable NVAPI", &[("PROTON_ENABLE_NVAPI", "1")]),
     td("use_wined3d", "Graphics", "PROTON_USE_WINED3D=1", "Use old WINED3D", &[("PROTON_USE_WINED3D", "1")]),
@@ -246,6 +247,12 @@ pub const TWEAK_DEFS: &[TweakDef] = &[
 /// Tweaks the Tweaks panel does not list among the others: they have a place of their own (the older-CPU box).
 pub const CPU_BOX_TWEAKS: &[&str] = &["mesa_cache_size"];
 
+/// Games that refuse to start without ray tracing.
+pub fn needs_rt(name: &str) -> bool {
+    let n: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    ["gearsofwareday", "doomthedarkages", "indianajonesandthegreatcircle"].iter().any(|t| n.contains(t))
+}
+
 /// A ready-made set of tweaks, offered for one kind of hardware (see `crate::gpu`).
 pub struct TweakPreset {
     pub name: &'static str,
@@ -257,8 +264,8 @@ pub struct TweakPreset {
 }
 
 /// Presets for AMD Polaris cards (RX 460 - RX 590), shown in the Tweaks panel only when one is installed.
-/// Polaris has no ray tracing, no FSR 4 and no Anti-Lag 2, so none of those are touched; the presets only
-/// use what helps a GCN 4 card on RADV, and take some load off the CPU (which is the usual limit with it).
+/// Polaris has no ray tracing hardware (only "RT performance" turns on emulation), no FSR 4 and no Anti-Lag 2.
+/// The presets use what helps a GCN 4 card on RADV, and take some load off the CPU (which is the usual limit with it).
 pub const POLARIS_PRESETS: &[TweakPreset] = &[
     TweakPreset {
         name: "Best performance",
@@ -271,6 +278,12 @@ pub const POLARIS_PRESETS: &[TweakPreset] = &[
         desc: "The same, plus a 60 ms audio buffer so the sound thread wakes up less often. For older / slower CPUs that are already the limit (Xeon E5, Ryzen 1000, ...).",
         ids: &["gamemode", "local_shader_cache", "staging_shared_memory", "mesa_glthread"],
         audio_ms: 60,
+    },
+    TweakPreset {
+        name: "RT performance",
+        desc: "Best performance plus software ray tracing and FP16, for games that require RT (Gears of War: E-Day, DOOM: The Dark Ages, Indiana Jones). Emulated RT is very slow.",
+        ids: &["gamemode", "local_shader_cache", "staging_shared_memory", "mesa_glthread", "emulate_rt", "float16_gfx8"],
+        audio_ms: 0,
     },
     TweakPreset {
         name: "Safe",
@@ -932,6 +945,9 @@ pub struct SettingsData {
     /// Games whose folder holds no DLSS / FSR / XeSS library: an injected upscaler stays off for them.
     #[serde(default)]
     pub no_upscaler_libs: std::collections::BTreeSet<String>,
+    /// RT games that already got the RT tweaks once, so switching them off again sticks.
+    #[serde(default)]
+    pub rt_auto_done: std::collections::BTreeSet<String>,
     /// Show the in-game overlay menu (see `overlay.rs`) when the show/hide hotkey fires during a game.
     #[serde(default = "default_true")]
     pub overlay_menu: bool,
@@ -1134,6 +1150,7 @@ impl Default for SettingsData {
             volume_mute_hotkey: default_vol_mute_hotkey(),
             mangohud_hotkey: default_mangohud_hotkey(),
             no_upscaler_libs: Default::default(),
+            rt_auto_done: Default::default(),
             overlay_menu: true,
             pad_hotkey_suspend: String::new(),
             pad_hotkey_window: DEFAULT_PAD_WINDOW.into(),
@@ -1354,6 +1371,18 @@ impl Settings {
         } else {
             self.data.instant_games.insert(key.to_string(), on);
         }
+    }
+
+    /// Switches the RT tweaks on the first time an RT-only game is seen. True when something was changed.
+    pub fn auto_rt(&mut self, key: &str, name: &str) -> bool {
+        if !needs_rt(name) || !self.data.rt_auto_done.insert(key.to_string()) {
+            return false;
+        }
+        let mut t = self.data.games.get(key).cloned().unwrap_or_else(|| self.data.defaults.clone());
+        t.tweaks.set("emulate_rt", true);
+        t.tweaks.set("float16_gfx8", true);
+        self.data.games.insert(key.to_string(), t);
+        true
     }
 
     pub fn set_toggles(&mut self, key: &str, t: GameToggles) {
@@ -2286,6 +2315,14 @@ mod preset_tests {
     use super::*;
 
     #[test]
+    fn rt_games_are_recognised() {
+        assert!(needs_rt("Gears of War: E-Day"));
+        assert!(needs_rt("DOOM: The Dark Ages"));
+        assert!(needs_rt("Indiana Jones and the Great Circle\u{2122}"));
+        assert!(!needs_rt("DOOM Eternal"));
+    }
+
+    #[test]
     fn every_preset_id_exists() {
         for p in POLARIS_PRESETS {
             for id in p.ids {
@@ -2311,11 +2348,11 @@ mod preset_tests {
         let mut t = Tweaks::default();
         t.apply_preset(&POLARIS_PRESETS[1]);
         assert_eq!(t.audio_latency_ms, 60);
-        t.apply_preset(&POLARIS_PRESETS[2]); // Safe
+        t.apply_preset(&POLARIS_PRESETS[3]); // Safe
         assert!(t.gamemode && t.local_shader_cache);
         assert!(!t.staging_shared_memory && !t.is_on("mesa_glthread"));
         assert_eq!(t.audio_latency_ms, 0);
-        assert!(t.preset_is_on(&POLARIS_PRESETS[2]) && !t.preset_is_on(&POLARIS_PRESETS[0]));
+        assert!(t.preset_is_on(&POLARIS_PRESETS[3]) && !t.preset_is_on(&POLARIS_PRESETS[0]));
     }
 
     #[test]

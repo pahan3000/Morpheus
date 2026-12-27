@@ -1466,6 +1466,23 @@ impl App {
         self.steam.iter().filter(|g| all || g.installed).cloned().collect()
     }
 
+    /// On a Polaris card, turns the RT tweaks on once for games that require ray tracing.
+    fn seed_rt_tweaks(&mut self) {
+        if !crate::gpu::has_polaris() {
+            return;
+        }
+        let mut changed = false;
+        for e in &self.entries {
+            changed |= self.settings.auto_rt(&e.key(), e.name());
+        }
+        if changed {
+            if let Err(e) = self.settings.save() {
+                self.say(format!("Could not save settings: {e}"));
+            }
+            self.steam_sync_at = Some(Instant::now());
+        }
+    }
+
     fn rebuild(&mut self) {
         self.entries = library::merge(&self.visible_steam(), &self.local.games);
         self.entries.retain(|e| !crate::favs::removed::is(&e.key()));
@@ -1485,6 +1502,7 @@ impl App {
         }
         self.entries.sort_by_cached_key(|e| crate::gameedit::get(&e.key()).get("sort").filter(|s| !s.is_empty()).unwrap_or(e.name()).to_lowercase());
         self.ach_sync();
+        self.seed_rt_tweaks();
         if let Some(sel) = &self.selected {
             if !self.entries.iter().any(|e| &e.key() == sel) {
                 self.selected = None;
@@ -2480,6 +2498,7 @@ impl App {
                     // The achievement watcher must learn about the Steam games too (it only knew the
                     // local ones from startup), or it never looks at their files.
                     self.ach_sync();
+                    self.seed_rt_tweaks();
                     self.loading = None;
                     self.loaded = true;
                     // The splash waits for this first sync, so it starts at once instead of after the usual pause.
