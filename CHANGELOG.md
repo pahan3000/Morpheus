@@ -100,6 +100,11 @@ A small game launcher for Linux (Rust + egui). First version:
     `localconfig.vdf.morpheus-backup` before the first change.
   - Saved in `~/.config/morpheus/launch_options.json`; what Morpheus wrote in `steam_applied.json`.
 
+## RCJIT more AVX1 translations (experimental)
+
+- Permutes, widening moves, shifts and shuffles now use AVX only.
+- "Fast but not fused packed-double FMA" now covers all FMA forms (faster, slightly less precise). Off by default.
+
 ## RCJIT AVX1 fast translations (experimental)
 
 - Older Intel CPUs: common AVX2 operations now use AVX only, with much shorter code.

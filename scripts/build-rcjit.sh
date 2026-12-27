@@ -413,10 +413,124 @@ inline bool Emit(x86::Assembler& a, const ZydisDecodedInstruction& in, const Zyd
         return true;
     }
 
+    // ---- 64-bit permute: spill the source, pick the four quadwords ----
+    if (!strcmp(name, "vpermq") || !strcmp(name, "vpermpd")) {
+        const int s1 = VecId(ops[1]);
+        if (!wide || d < 0 || ops[2].type != ZYDIS_OPERAND_TYPE_IMMEDIATE) return false;
+        x86::Mem m;
+        if (s1 < 0 && !MakeMem(in, ops[1], rip, 64, m)) return false;
+        const int im = int(ops[2].imm.value.u);
+        Scratch t(a, 2, d, s1, -1);
+        a.lea(x86::rsp, x86::ptr(x86::rsp, -32));
+        if (s1 >= 0) a.vmovdqu(x86::ptr(x86::rsp), x86::ymm(s1));
+        else {
+            if (ops[1].mem.base == ZYDIS_REGISTER_RSP) m.addOffset(32);
+            m.setSize(32); a.vmovdqu(x86::ymm(t.r[1]), m); a.vmovdqu(x86::ptr(x86::rsp), x86::ymm(t.r[1]));
+        }
+        auto q = [&](int k) { return x86::qword_ptr(x86::rsp, 8 * ((im >> (2 * k)) & 3)); };
+        const Xmm hi = x86::xmm(t.r[0]);
+        a.vmovq(x86::xmm(d), q(0)); a.vpinsrq(x86::xmm(d), x86::xmm(d), q(1), 1);
+        a.vmovq(hi, q(2)); a.vpinsrq(hi, hi, q(3), 1);
+        a.vinsertf128(x86::ymm(d), x86::ymm(d), hi, 1);
+        a.lea(x86::rsp, x86::ptr(x86::rsp, 32));
+        t.restore(a);
+        return true;
+    }
+
+    // ---- widening moves ----
+    if (wide && (!strncmp(name, "vpmovsx", 7) || !strncmp(name, "vpmovzx", 7)) && strlen(name) == 9) {
+        const char from = name[7], to = name[8];
+        const int fw = from == 'b' ? 1 : from == 'w' ? 2 : 4, tw = to == 'w' ? 2 : to == 'd' ? 4 : 8;
+        const int bytes = 32 / tw * fw, s1 = VecId(ops[1]);
+        if (d < 0) return false;
+        x86::Mem m;
+        if (s1 < 0 && !MakeMem(in, ops[1], rip, 64, m)) return false;
+        Scratch t(a, 2, d, s1, -1);
+        int src = s1;
+        if (s1 < 0) {
+            src = t.r[1]; m.setSize(bytes);
+            if (bytes == 16) a.vmovdqu(x86::xmm(src), m); else if (bytes == 8) a.vmovq(x86::xmm(src), m); else a.vmovd(x86::xmm(src), m);
+        }
+        const Xmm hi = x86::xmm(t.r[0]);
+        a.vpsrldq(hi, x86::xmm(src), bytes / 2);
+        a.emit(Id(name), hi, hi);
+        a.emit(Id(name), x86::xmm(d), x86::xmm(src));
+        a.vinsertf128(x86::ymm(d), x86::ymm(d), hi, 1);
+        t.restore(a);
+        return true;
+    }
+
+    // ---- shifts and in-lane shuffles: same operation on each half ----
+    static const char* const lanes[] = { "vpsllw","vpslld","vpsllq","vpsrlw","vpsrld","vpsrlq","vpsraw","vpsrad",
+                                         "vpslldq","vpsrldq","vpshufd","vpshuflw","vpshufhw" };
+    for (const char* sh : lanes) {
+        if (strcmp(name, sh)) continue;
+        const int s1 = VecId(ops[1]), cnt = VecId(ops[2]);
+        const bool imm = ops[2].type == ZYDIS_OPERAND_TYPE_IMMEDIATE;
+        if (!wide || d < 0 || s1 < 0 || (!imm && cnt < 0)) return false;   // memory forms stay with the translator
+        const Imm k(imm ? int(ops[2].imm.value.u) : 0);
+        Scratch t(a, 1, d, s1, cnt);
+        const Xmm hi = x86::xmm(t.r[0]);
+        a.vextractf128(hi, x86::ymm(s1), 1);
+        if (imm) { a.emit(Id(sh), hi, hi, k); a.emit(Id(sh), x86::xmm(d), x86::xmm(s1), k); }
+        else { a.emit(Id(sh), hi, hi, x86::xmm(cnt)); a.emit(Id(sh), x86::xmm(d), x86::xmm(s1), x86::xmm(cnt)); }
+        a.vinsertf128(x86::ymm(d), x86::ymm(d), hi, 1);
+        t.restore(a);
+        return true;
+    }
+
     // ---- FMA: only the cases the translator already does as non-fused mul+add ----
     const bool dbl = !strcmp(name, "vfmadd132pd") || !strcmp(name, "vfmadd213pd") || !strcmp(name, "vfmadd231pd");
     const bool sgl = !strcmp(name, "vfmadd132ps") || !strcmp(name, "vfmadd213ps") || !strcmp(name, "vfmadd231ps");
-    if (!((sgl && fastPs) || (dbl && fastPd))) return false;
+    if (!((sgl && fastPs) || (dbl && fastPd))) {
+        const bool neg = !strncmp(name, "vfnm", 4);
+        if (!fastPd || (strncmp(name, "vfm", 3) && !neg)) return false;
+        const char* q = name + (neg ? 4 : 3);                  // "add132ps"
+        const bool sub = !strncmp(q, "sub", 3);
+        if ((!sub && strncmp(q, "add", 3)) || strlen(q) != 8) return false;
+        q += 3;
+        const bool packed = q[3] == 'p', d64 = q[4] == 'd';
+        if ((!packed && q[3] != 's') || (!d64 && q[4] != 's')) return false;
+        const int r2 = VecId(ops[1]), r3 = VecId(ops[2]);
+        if (d < 0 || r2 < 0) return false;
+        x86::Mem m;
+        if (r3 < 0 && !MakeMem(in, ops[2], rip, 96, m)) return false;
+        const bool w = packed && wide;
+        Scratch t(a, 3, d, r2, r3);
+        int third = r3;
+        if (r3 < 0) {
+            third = t.r[1];
+            if (w) { m.setSize(32); a.vmovups(x86::ymm(third), m); }
+            else if (packed) { m.setSize(16); a.vmovups(x86::xmm(third), m); }
+            else if (d64) { m.setSize(8); a.vmovsd(x86::xmm(third), m); }
+            else { m.setSize(4); a.vmovss(x86::xmm(third), m); }
+        }
+        const bool f132 = !strncmp(q, "132", 3), f213 = !strncmp(q, "213", 3);
+        const int ma = f132 ? d : r2, mb = f132 ? third : f213 ? d : third, c = f132 ? r2 : f213 ? third : d;
+        char mul[] = "vmul??", add[] = "vadd??", minus[] = "vsub??", flip[] = "vxorp?";
+        for (char* n : { mul, add, minus }) { n[4] = q[3]; n[5] = q[4]; }
+        flip[5] = q[4];
+        auto op3 = [&](const char* n, int o, int x, int y) {
+            if (w) a.emit(Id(n), x86::ymm(o), x86::ymm(x), x86::ymm(y));
+            else a.emit(Id(n), x86::xmm(o), x86::xmm(x), x86::xmm(y));
+        };
+        const int r = t.r[0];
+        op3(mul, r, ma, mb);
+        if (neg) {
+            const Xmm k = x86::xmm(t.r[2]);
+            a.vpcmpeqd(k, k, k);
+            if (d64) a.vpsllq(k, k, 63); else a.vpslld(k, k, 31);
+            if (w) a.vinsertf128(x86::ymm(t.r[2]), x86::ymm(t.r[2]), k, 1);
+            op3(flip, r, r, t.r[2]);
+        }
+        op3(sub ? minus : add, r, r, c);
+        if (w) a.vmovaps(x86::ymm(d), x86::ymm(r));
+        else if (packed) a.vmovaps(x86::xmm(d), x86::xmm(r));
+        else if (d64) a.vmovsd(x86::xmm(d), x86::xmm(d), x86::xmm(r));
+        else a.vmovss(x86::xmm(d), x86::xmm(d), x86::xmm(r));
+        t.restore(a);
+        return true;
+    }
     const char* p = name + 6;                          // "132ps"
     const int s2 = VecId(ops[1]), s3 = VecId(ops[2]);
     if (d < 0 || s2 < 0) return false;
