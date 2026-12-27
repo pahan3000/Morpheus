@@ -383,6 +383,31 @@ const PANELS_BACK: &str = r#"(function () {
 })();
 "#;
 
+/// Takes the overlay's hold on the desktop away without waiting for Morpheus to draw another frame: the guard is
+/// unloaded, a window still up is removed and the panels are made visible again. `end_overlay` only runs from the UI,
+/// and a covered or hidden window may get no frame for a long time (the taskbar stayed invisible after a suspend).
+/// Blocks until KWin has the requests. Does nothing outside KDE.
+pub fn release_overlay() {
+    if !is_kde() {
+        return;
+    }
+    let was_up = OVERLAY_UP.swap(false, Ordering::Relaxed);
+    let _ = gdbus(&["--dest", "org.kde.KWin", "--object-path", "/Scripting", "--method", "org.kde.kwin.Scripting.unloadScript", GUARD]);
+    if was_up {
+        let _ = kwin_run(REAP_OVERLAY);
+    }
+    if let Err(e) = kwin_run(PANELS_BACK) {
+        crate::advanced::overlay_log(&format!("bringing the panel back failed: {e}"));
+    }
+}
+
+/// Puts the panels back unless the overlay is up right now (then closing it does that).
+pub fn restore_panels_if_idle() {
+    if is_kde() && !OVERLAY_UP.load(Ordering::Relaxed) {
+        let _ = kwin_run(PANELS_BACK);
+    }
+}
+
 /// Whether the overlay hides the Plasma panel while it is up over a borderless / windowed game (the default).
 /// `MORPHEUS_OVERLAY_KEEP_PANEL=1` leaves the panel alone.
 fn hide_panels_wanted() -> bool {

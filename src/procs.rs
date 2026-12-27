@@ -340,6 +340,8 @@ impl Report {
 pub fn suspend_game(key: &str, want: bool, windows: bool) -> Result<Report, String> {
     let pids = |key: &str| -> Vec<u32> { scan().get(key).map(|p| p.iter().map(|p| p.pid).collect()).unwrap_or_default() };
     if want {
+        // First: the overlay's guard would un-minimize the game, and its hidden panels must not outlive it.
+        crate::windows::release_overlay();
         let window = if windows {
             let r = crate::windows::minimize(key, &pids(key));
             if r.is_ok() {
@@ -354,6 +356,7 @@ pub fn suspend_game(key: &str, want: bool, windows: bool) -> Result<Report, Stri
     } else {
         let count = set_suspended(key, false)?;
         let window = windows.then(|| crate::windows::restore(key, &pids(key)));
+        crate::windows::restore_panels_if_idle();
         Ok(Report { count, window })
     }
 }

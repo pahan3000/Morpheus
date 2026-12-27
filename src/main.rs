@@ -130,7 +130,7 @@ fn main() -> eframe::Result {
     // swap then blocks the whole UI thread, so the overlay's window was not taken away when the overlay closed
     // (the game's picture stayed frozen under it until a mouse click). Morpheus only draws on demand anyway.
     let options = eframe::NativeOptions { viewport: vp, vsync: false, ..Default::default() };
-    eframe::run_native(
+    let result = eframe::run_native(
         "Morpheus",
         options,
         Box::new(|cc| {
@@ -140,5 +140,8 @@ fn main() -> eframe::Result {
             ui::install_fonts(&cc.egui_ctx);
             Ok(Box::new(ui::App::new(cc.egui_ctx.clone(), minimized)))
         }),
-    )
+    );
+    // Quitting with the overlay up must not leave the panels invisible.
+    windows::release_overlay();
+    result
 }

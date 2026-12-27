@@ -608,13 +608,6 @@ fn write_keep_mode(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-/// Sections where a choice made in Morpheus is written at every apply and launch, whatever the ini holds now:
-/// which upscaler runs (and what it needs to run) and what the GPU is reported as. Everywhere else a value
-/// changed in OptiScaler's menu is left alone.
-fn enforced(section: &str) -> bool {
-    ["upscalers", "dlss", "spoofing"].iter().any(|s| section.eq_ignore_ascii_case(s))
-}
-
 fn id(section: &str, key: &str) -> String {
     format!("{}\t{}", section.to_ascii_lowercase(), key.to_ascii_lowercase())
 }
@@ -782,7 +775,7 @@ fn apply_with(o: &OptiIni, install_dir: Option<&Path>, state_file: Option<&Path>
     }
     let dirty: std::collections::HashSet<String> = want
         .iter()
-        .filter(|(k, v)| mem.requested.get(*k) != Some(*v) || k.split_once('\t').is_some_and(|(sec, _)| enforced(sec))).map(|(k, _)| k.clone()).collect();
+        .filter(|(k, v)| mem.requested.get(*k) != Some(*v)).map(|(k, _)| k.clone()).collect();
     let gone: BTreeMap<String, (String, Option<Option<String>>)> = mem
         .requested
         .iter()
@@ -923,7 +916,7 @@ fn write_overrides_to(o: &OptiIni, install_dir: Option<&Path>, seed: Option<&str
         // the wrapper writes the key only into an ini that still has the stock value: a fresh deploy gets
         // the Morpheus value, a value changed in OptiScaler's menu is left alone (`*` = stock value unknown)
         // bgmod rewrites the [Log] keys on every launch, so their stock value can't be relied on: always write them.
-        let guard = match stock.get(&norm_id(&x.section, x.key)).filter(|_| x.section != "Log" && !enforced(&x.section)) {
+        let guard = match stock.get(&norm_id(&x.section, x.key)).filter(|_| x.section != "Log") {
             Some(Some(v)) => format!("={v}"),
             Some(None) => "=".to_string(),
             None => "*".to_string(),
@@ -1327,7 +1320,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chosen_upscaler_beats_what_the_ini_holds() {
+    fn an_upscaler_saved_in_the_menu_stays_until_changed_in_morpheus() {
         let tmp = tempfile::tempdir().unwrap();
         let game = tmp.path().join("game");
         std::fs::create_dir_all(&game).unwrap();
@@ -1336,18 +1329,19 @@ mod tests {
         let sp = tmp.path().join("s.json");
         let o = OptiIni { upscaler: Some("fsr21".into()), vk_spoof: Some("false".into()), ..Default::default() };
         apply_with(&o, Some(&game), Some(&sp), None);
-        let t = set(&std::fs::read_to_string(&ini).unwrap(), "Upscalers", "VulkanUpscaler", "fsr31");
-        std::fs::write(&ini, t).unwrap();
+        let mut t = std::fs::read_to_string(&ini).unwrap();
+        t = set(&t, "Upscalers", "VulkanUpscaler", "xess");
+        t = set(&t, "Spoofing", "Vulkan", "true");
+        std::fs::write(&ini, &t).unwrap();
         apply_with(&o, Some(&game), Some(&sp), None);
-        let t = std::fs::read_to_string(&ini).unwrap();
-        assert_eq!(get(&t, "Upscalers", "VulkanUpscaler").as_deref(), Some("fsr21"));
-        assert_eq!(get(&t, "Spoofing", "Vulkan").as_deref(), Some("false"));
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), t);
 
-        let out = tmp.path().join("1.tsv");
-        let mut stock = BTreeMap::new();
-        stock.insert(id("Upscalers", "VulkanUpscaler"), Some("auto".to_string()));
-        write_overrides_to(&o, None, Some(INI), OverrideFiles::default(), &stock, &out);
-        assert!(std::fs::read_to_string(&out).unwrap().contains("set\tUpscalers\tVulkanUpscaler\tfsr21\t*\n"));
+        // a change made in Morpheus wins over the menu
+        let o2 = OptiIni { upscaler: Some("dlss".into()), ..o };
+        apply_with(&o2, Some(&game), Some(&sp), None);
+        let t = std::fs::read_to_string(&ini).unwrap();
+        assert_eq!(get(&t, "Upscalers", "VulkanUpscaler").as_deref(), Some("dlss"));
+        assert_eq!(get(&t, "Spoofing", "Vulkan").as_deref(), Some("true"));
     }
 
     #[test]

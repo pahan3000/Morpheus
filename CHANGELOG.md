@@ -1,5 +1,9 @@
 # Changelog
 
+- **Taskbar no longer stays invisible after Suspend** (KDE). Suspending now restores the Plasma panel itself instead of
+  waiting for the overlay to finish closing, and so does quitting Morpheus.
+- **In-game menu saves stick.** Values saved in the OptiScaler / HelixSR menu (upscaler, DLSS and spoofing included) are no longer
+  overwritten at launch; changing the option in Morpheus still overrides them. A saved `helixsr.ini` is also kept when GOverlay reinstalls its files.
 - **Ray tracing on Polaris.** New "RT performance" preset. "Emulates RT" now sets `RADV_EXPERIMENTAL` and `RADV_PERFTEST`, and there is a new
   `radv_enable_float16_gfx8` tweak (both under Graphics). Gears of War: E-Day, DOOM: The Dark Ages and Indiana Jones get both switched on once.
 - **RUNE / CODEX achievements.** Manage Achievements now shows the emulator's save folder before the first unlock.

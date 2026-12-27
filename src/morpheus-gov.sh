@@ -290,8 +290,9 @@ optipatcher_remove() {
 }
 opti_watch() {
   local ovf=$1 parent=$2 appid=$3 dir=${STEAM_COMPAT_INSTALL_PATH:-} stamp kind a b c d cur i f sig lg hlx="" hdl="" dsr="" opa="" nop=""
-  local -a known=() sets=() cand=()
-  local -A seen=()
+  local -a known=() sets=() cand=() kept_from=() kept_to=()
+  local -A seen=() applied=() wrote=()
+  local rec="$log_dir/opti-applied/$appid.tsv" id prev n
   while IFS=$'\t' read -r kind a b c d; do
     case "$kind" in
       file) known+=("$a") ;;
@@ -303,11 +304,21 @@ opti_watch() {
       nooptipatcher) nop=1 ;;
     esac
   done <"$ovf"
+  # What Morpheus delivered to each ini before ("path<TAB>Section<TAB>Key<TAB>Value"). A key whose value is the
+  # same as then was not changed in Morpheus, so whatever the in-game menu saved stays. An ini that is gone
+  # is forgotten: its fresh copy gets everything again.
+  if [ -f "$rec" ]; then
+    while IFS=$'\t' read -r a b c d; do
+      [ -f "$a" ] && applied["$a"$'\t'"$b"$'\t'"$c"]=$d
+    done <"$rec"
+  fi
+  while IFS=$'\t' read -r a b; do kept_from+=("$a"); kept_to+=("$b"); done <"$log_dir/helix-keep/$appid.list" 2>/dev/null
   log "opti-ini: watcher started for app $appid (${#known[@]} known ini, ${#sets[@]} edit(s), hlx=${hlx:-none}, helix-dlss=${hdl:-none}, dittosr=${dsr:-none}, dir=${dir:-none})"
-  [ ${#sets[@]} -gt 0 ] || [ -n "$hlx" ] || [ -n "$hdl" ] || [ -n "$dsr" ] || [ -n "$opa$nop" ] || return 0
+  [ ${#sets[@]} -gt 0 ] || [ -n "$hlx" ] || [ -n "$hdl" ] || [ -n "$dsr" ] || [ -n "$opa$nop" ] || [ ${#kept_to[@]} -gt 0 ] || return 0
   stamp="$log_dir/.opti-stamp.$appid"; : >"$stamp"
   for ((i = 0; i < 1800; i++)); do               # 0.1 s steps, 3 minutes at most
     kill -0 "$parent" 2>/dev/null || { log "opti-ini: watcher stopped, launcher process $parent is gone"; break; }
+    for n in "${!kept_to[@]}"; do helix_ini_restore "${kept_from[$n]}" "${kept_to[$n]}"; done
     cand=(${known[@]+"${known[@]}"})
     # search the game folder often until an ini is found (it is created by bgmod just before the game starts), then rarely
     if [ -n "$dir" ] && [ -d "$dir" ] && { [ ${#seen[@]} -eq 0 ] && [ $((i % 2)) -eq 0 ] || [ $((i % 20)) -eq 0 ]; }; then
@@ -319,6 +330,20 @@ opti_watch() {
       if [ "${seen[$f]:-}" != "$sig" ]; then
         for s in "${sets[@]}"; do
           IFS=$'\t' read -r a b c d <<<"$s"
+          id="$f"$'\t'"$a"$'\t'"$b"
+          # [Log] is rewritten by bgmod on every launch, so it is always written again
+          if [ "$a" != Log ]; then
+            prev=${applied[$id]-}
+            if [ -n "${wrote[$id]-}" ]; then
+              # already written during this launch: only again if the ini was deployed anew
+              cur=$(ini_get "$f" "$a" "$b"); read -r cur <<<"$cur"
+              [ -z "$cur" ] || [ "${cur,,}" = auto ] || continue
+              d="*"
+            elif [ -n "${applied[$id]+x}" ]; then
+              [ "$prev" != "$c" ] || continue   # not changed in Morpheus: keep what the menu saved
+              d="*"                             # changed in Morpheus: override
+            fi
+          fi
           # d = "=<stock value>": write only while the ini still has the stock value, so a value changed in
           # OptiScaler's menu is not overwritten ("*": stock value unknown, always write)
           if [ "${d:0:1}" = "=" ]; then
@@ -328,10 +353,20 @@ opti_watch() {
             [ "${cur,,}" = "${d,,}" ] || [ -z "$cur" ] || [ "${cur,,}" = "auto" ] || continue
           fi
           ini_set "$f" "$a" "$b" "$c"
+          wrote[$id]=1
         done
+        # remember every value as delivered (also the ones skipped because the menu had another)
+        mkdir -p "$log_dir/opti-applied" 2>/dev/null
+        {
+          [ -f "$rec" ] && F="$f" awk -F'\t' '$1 != ENVIRON["F"]' "$rec"
+          for s in "${sets[@]}"; do
+            IFS=$'\t' read -r a b c d <<<"$s"
+            printf '%s\t%s\t%s\t%s\n' "$f" "$a" "$b" "$c"
+          done
+        } >"$rec.tmp" && mv -f "$rec.tmp" "$rec"
         if [ -n "$hdl" ]; then hlxdlss_copy "$f" "$hdl"; hlxdlss_hook "$f"; fi
         seen[$f]=$(stat -c '%y.%s' "$f" 2>/dev/null)
-        log "opti-ini: checked ${#sets[@]} override(s) for $f (only keys still at their stock value are written)"
+        log "opti-ini: checked ${#sets[@]} override(s) for $f (values saved in the in-game menu are kept unless changed in Morpheus)"
       fi
       [ -n "$hlx" ] && hlx_swap "$f" "$hlx"
       [ -n "$hdl" ] && hlxdlss_copy "$f" "$hdl"
@@ -349,9 +384,43 @@ opti_watch() {
   log "opti-ini: watcher ended (applied to ${#seen[@]} file(s))"
   rm -f "$stamp"
 }
+# HelixSR's own menu saves into helixsr.ini (in the game folder or its HelixSR/ subfolder), and bgmod copies
+# GOverlay's default over it when it (re)installs the files. A saved file is set aside before bgmod runs.
+stock_helix_ini() {   # true when $1 is identical to a helixsr.ini GOverlay ships or keeps
+  local s
+  while IFS= read -r s; do cmp -s "$s" "$1" && return 0; done < <(find "$base" -iname helixsr.ini 2>/dev/null)
+  return 1
+}
+# helix_ini_restore SAVED TARGET — puts the saved file back when a GOverlay copy replaced it
+helix_ini_restore() {
+  [ -f "$1" ] && [ -f "$2" ] || return 0
+  cmp -s "$1" "$2" && return 0
+  stock_helix_ini "$2" || return 0     # not a default copy: saved in the menu just now
+  if cp -f "$1" "$2" 2>/dev/null; then log "helixsr: kept the saved $2"; fi
+}
 opti_appid="${SteamAppId:-${SteamGameId:-0}}"
 opti_ov="$log_dir/opti-overrides/$opti_appid.tsv"
-if [ -s "$opti_ov" ]; then
+keep_dir="$log_dir/helix-keep"
+rm -f "$keep_dir/$opti_appid.list" 2>/dev/null
+case "${MORPHEUS_UPSCALER:-}" in
+  helixsr|optiscaler)
+    game_dir=${STEAM_COMPAT_INSTALL_PATH:-}
+    if [ -z "$game_dir" ]; then
+      for a in "$@"; do case "$a" in *.exe|*.EXE) [ -f "$a" ] && game_dir=$(dirname "$a") ;; esac; done
+    fi
+    if [ -n "$game_dir" ] && [ -d "$game_dir" ]; then
+      n=0
+      while IFS= read -r f; do
+        mkdir -p "$keep_dir" 2>/dev/null
+        saved="$keep_dir/$opti_appid.$n.ini"
+        cp -f "$f" "$saved" 2>/dev/null || continue
+        printf '%s\t%s\n' "$saved" "$f" >>"$keep_dir/$opti_appid.list"
+        n=$((n + 1))
+      done < <(find "$game_dir" -maxdepth 5 -iname helixsr.ini 2>/dev/null)
+    fi ;;
+esac
+if [ -s "$opti_ov" ] || [ -s "$keep_dir/$opti_appid.list" ]; then
+  [ -f "$opti_ov" ] || opti_ov=/dev/null
   opti_watch "$opti_ov" "$$" "$opti_appid" >/dev/null 2>&1 </dev/null &
   disown 2>/dev/null
 fi
