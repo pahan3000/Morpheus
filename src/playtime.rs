@@ -15,6 +15,8 @@ struct State {
     loaded: bool,
     totals: BTreeMap<String, u64>,
     started: HashMap<String, Instant>,
+    /// Suspended since / time suspended so far in this session (only when it is to be left out).
+    paused: HashMap<String, (Option<Instant>, Duration)>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -45,8 +47,16 @@ fn save(totals: &BTreeMap<String, u64>) {
 
 /// Call with the keys of the games that are running now (Running or Suspended). A game that just
 /// appeared starts a session; one that went away adds its session to the total.
-pub fn tick(running: &HashSet<String>) {
+pub fn tick(running: &HashSet<String>, suspended: &HashSet<String>, min_minutes: u32) {
     with(|st| {
+        for k in running {
+            let p = st.paused.entry(k.clone()).or_default();
+            match (suspended.contains(k), p.0) {
+                (true, None) => p.0 = Some(Instant::now()),
+                (false, Some(t)) => *p = (None, p.1 + t.elapsed()),
+                _ => {}
+            }
+        }
         let mut new = Vec::new();
         for k in running {
             st.started.entry(k.clone()).or_insert_with(|| {
@@ -63,8 +73,13 @@ pub fn tick(running: &HashSet<String>) {
         }
         for k in gone {
             if let Some(t0) = st.started.remove(&k) {
-                let base = stored(st, &k);
-                st.totals.insert(k, base + t0.elapsed().as_secs());
+                let (since, mut off) = st.paused.remove(&k).unwrap_or_default();
+                off += since.map(|t| t.elapsed()).unwrap_or_default();
+                let played = t0.elapsed().saturating_sub(off).as_secs();
+                if played >= u64::from(min_minutes) * 60 {
+                    let base = stored(st, &k);
+                    st.totals.insert(k, base + played);
+                }
             }
         }
         save(&st.totals);
@@ -119,7 +134,11 @@ pub fn total(key: &str) -> Duration {
 
 /// How long the current session has been going, if the game is running.
 pub fn session(key: &str) -> Option<Duration> {
-    with(|st| st.started.get(key).map(|t| t.elapsed()))
+    with(|st| {
+        let t0 = st.started.get(key)?;
+        let (since, off) = st.paused.get(key).copied().unwrap_or_default();
+        Some(t0.elapsed().saturating_sub(off + since.map(|t| t.elapsed()).unwrap_or_default()))
+    })
 }
 
 /// "4 Hours" / "1 Hour" (whole hours, like the overlay's ALL TIME).

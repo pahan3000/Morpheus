@@ -104,6 +104,14 @@ A small game launcher for Linux (Rust + egui). First version:
     `localconfig.vdf.morpheus-backup` before the first change.
   - Saved in `~/.config/morpheus/launch_options.json`; what Morpheus wrote in `steam_applied.json`.
 
+## Unreleased: the rest of the Playnite overlay's settings
+
+- Fixed: the mouse did not work in the in-game overlay with a controller connected.
+- Num Lock is now kept on (can be turned off under Settings > Overlay).
+- Trainer button in the overlay: start, start with game, download / update / find / import / remove, and cheat switches with remembered values (keys are pressed when the overlay closes).
+- Overlay buttons: Suspend, Show Morpheus, Discord, Web browser, Screenshot folder, Record, Record recent, Streaming; switches for the battery, FPS limiter and sound panels.
+- Playtime: subtract suspended time, exclude short sessions.
+
 ## Experimental: faster index shuffle
 
 - RCJIT "Experimental" preset: vpermd / vpermps done with AVX instructions instead of one value at a time.

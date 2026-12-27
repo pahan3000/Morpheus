@@ -27,6 +27,12 @@ static GAME_RUNNING: AtomicBool = AtomicBool::new(false);
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static PAD_MS: AtomicU64 = AtomicU64::new(0);
 static START: Once = Once::new();
+/// The overlay is up: it hides and shows its own pointer, so this module keeps its hands off.
+static OVERLAY: AtomicBool = AtomicBool::new(false);
+
+pub fn set_overlay_open(on: bool) {
+    OVERLAY.store(on, Ordering::Relaxed);
+}
 /// Last real mouse movement / click, read from the mouse devices (0 = never).
 static MOUSE_MS: AtomicU64 = AtomicU64::new(0);
 /// At least one mouse device is being read, so `MOUSE_MS` can be trusted.
@@ -183,7 +189,7 @@ fn run() {
     let (mut hidden, mut last_pos, mut mouse_ms) = (false, None::<(i32, i32)>, 0u64);
     loop {
         std::thread::sleep(Duration::from_millis(100));
-        let active = GAME_RUNNING.load(Ordering::Relaxed) && ENABLED.load(Ordering::Relaxed);
+        let active = GAME_RUNNING.load(Ordering::Relaxed) && ENABLED.load(Ordering::Relaxed) && !OVERLAY.load(Ordering::Relaxed);
         if !active {
             if conn.take().is_some() {
                 hidden = false; // dropped: the connection is closed and the pointer is back

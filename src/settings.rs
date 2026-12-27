@@ -932,6 +932,22 @@ pub struct SettingsData {
     /// In-game overlay: fullscreen-game handling and look (Settings > Overlay).
     #[serde(default)]
     pub overlay: crate::ovfs::OverlaySettings,
+    /// Turn Num Lock back on whenever it is off (trainer hotkeys use the numpad).
+    #[serde(default = "default_true")]
+    pub keep_numlock: bool,
+    /// Keys the overlay's Record / Replay / Stream buttons press (your recorder's own shortcuts). Empty hides the button.
+    #[serde(default)]
+    pub record_keys: String,
+    #[serde(default)]
+    pub replay_keys: String,
+    #[serde(default)]
+    pub stream_keys: String,
+    /// Leave the time a game is suspended out of its playtime.
+    #[serde(default)]
+    pub playtime_skip_suspended: bool,
+    /// Sessions shorter than this many minutes are not counted (0 = count all).
+    #[serde(default)]
+    pub playtime_min_minutes: u32,
     /// Volume hotkeys (system volume through wpctl, 10 % per press). Empty = none.
     #[serde(default = "default_vol_up_hotkey")]
     pub volume_up_hotkey: String,
@@ -1144,6 +1160,12 @@ impl Default for SettingsData {
             notifications: Default::default(),
             hltb: Default::default(),
             links: Default::default(),
+            keep_numlock: true,
+            record_keys: String::new(),
+            replay_keys: String::new(),
+            stream_keys: String::new(),
+            playtime_skip_suspended: false,
+            playtime_min_minutes: 0,
             overlay: Default::default(),
             volume_up_hotkey: default_vol_up_hotkey(),
             volume_down_hotkey: default_vol_down_hotkey(),

@@ -63,8 +63,13 @@ impl PadMouse {
     }
 
     pub fn filter(&self, input: &mut RawInput) {
-        let overlay = input.viewport_id == ViewportId::from_hash_of("morpheus_overlay");
-        let front = input.focused || overlay;
+        // The in-game overlay always takes the mouse: it is opened with the controller as often as not, and
+        // leaving the mouse out there made it unusable with a controller connected.
+        if input.viewport_id == ViewportId::from_hash_of("morpheus_overlay") {
+            self.blocking.store(false, Ordering::Relaxed);
+            return;
+        }
+        let front = input.focused;
         self.filter_at(input, front, crate::cursor::pad_at(), crate::cursor::now_ms());
     }
 

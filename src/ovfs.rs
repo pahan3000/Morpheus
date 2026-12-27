@@ -143,13 +143,31 @@ pub struct OverlaySettings {
     pub friends_button: bool,
     /// Recent-achievement card under the menu.
     pub achievement_card: bool,
+    /// Trainer button.
+    pub trainer_button: bool,
+    /// Suspend button (Resume always shows for a suspended game).
+    pub suspend_button: bool,
+    /// FPS limiter panel.
+    pub fps_panel: bool,
+    /// Sound panel.
+    pub sound_panel: bool,
+    /// Battery beside the clock.
+    pub battery: bool,
+    /// "Show Morpheus" shortcut.
+    pub morpheus_button: bool,
+    /// Discord shortcut.
+    pub discord_button: bool,
+    /// Web browser shortcut.
+    pub browser_button: bool,
+    /// Screenshot folder shortcut.
+    pub screenshots_button: bool,
     /// Layout of the achievement browser.
     pub achievement_style: AchStyle,
 }
 
 impl Default for OverlaySettings {
     fn default() -> Self {
-        Self { look: OverlayLook::Oled, step_aside: StepAside::Auto, game_backdrop: true, backdrop_blur: 30, backdrop_size: 100, backdrop_layout: BackdropLayout::Auto, darkness: 80, restore_game: true, pad_prompts: true, extension_controls: false, prompt_style: PromptStyle::Auto, stats_button: true, friends_button: true, achievement_card: true, achievement_style: AchStyle::Console }
+        Self { look: OverlayLook::Oled, step_aside: StepAside::Auto, game_backdrop: true, backdrop_blur: 30, backdrop_size: 100, backdrop_layout: BackdropLayout::Auto, darkness: 80, restore_game: true, pad_prompts: true, extension_controls: false, prompt_style: PromptStyle::Auto, stats_button: true, friends_button: true, achievement_card: true, trainer_button: true, suspend_button: true, fps_panel: true, sound_panel: true, battery: true, morpheus_button: true, discord_button: false, browser_button: false, screenshots_button: false, achievement_style: AchStyle::Console }
     }
 }
 
@@ -251,7 +269,7 @@ pub fn press_hud_key() {
 }
 
 /// Presses the keys together on a temporary virtual keyboard (Linux uinput).
-fn uinput_press(codes: &[u16]) -> std::io::Result<()> {
+pub fn uinput_press(codes: &[u16]) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::fd::AsRawFd;
     const SET_EVBIT: libc::c_ulong = 0x4004_5564;

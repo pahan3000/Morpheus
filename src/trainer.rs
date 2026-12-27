@@ -114,6 +114,7 @@ pub fn set_auto(key: &str, auto: bool, delay_s: u32) {
 
 pub fn remove(key: &str) {
     let _ = std::fs::remove_dir_all(dir_for(key));
+    crate::trainercheats::store_list(key, &[]);
     forget_cached(key);
 }
 
@@ -155,6 +156,7 @@ pub fn import(key: &str, src: &Path) -> Result<Info, String> {
     std::fs::rename(&tmp, &dir).map_err(|e| format!("could not store it: {e}"))?;
     std::fs::write(dir.join("trainer.cfg"), render_cfg(&rel, auto, delay_s)).map_err(|e| format!("could not store it: {e}"))?;
     forget_cached(key);
+    crate::trainercheats::store_list(key, &[]);
     get(key).ok_or_else(|| "the trainer was stored but could not be read back".to_string())
 }
 
@@ -327,6 +329,7 @@ fn download(key: &str, game: &str) -> Result<String, String> {
         let page = find_page(&String::from_utf8_lossy(&std::fs::read(&html).map_err(|e| e.to_string())?), game)
             .ok_or_else(|| format!("no FLiNG trainer named exactly “{game}”. Try Find on FLiNG"))?;
         curl(&page, &search, &html)?;
+        let options = crate::trainercheats::parse_options(&String::from_utf8_lossy(&std::fs::read(&html).map_err(|e| e.to_string())?));
         let (link, name) = newest_download(&String::from_utf8_lossy(&std::fs::read(&html).map_err(|e| e.to_string())?))
             .ok_or("no download on FLiNG's page. Use Find on FLiNG and Import instead")?;
         let raw = work.join("file");
@@ -336,7 +339,10 @@ fn download(key: &str, game: &str) -> Result<String, String> {
         let ext = kind_of(&head[..n]).ok_or("FLiNG sent a web page instead of the file. Use Find on FLiNG and Import instead")?;
         let file = work.join(format!("{}.{ext}", file_stem(&name)));
         std::fs::rename(&raw, &file).map_err(|e| e.to_string())?;
-        import(key, &file).map(|i| format!("Trainer ready for {game}: {}", i.label()))
+        import(key, &file).map(|i| {
+            crate::trainercheats::store_list(key, &options);
+            format!("Trainer ready for {game}: {}", i.label())
+        })
     })();
     let _ = std::fs::remove_dir_all(&work);
     done.map_err(|e: String| format!("Trainer: {e}"))

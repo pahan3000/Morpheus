@@ -1,5 +1,6 @@
 mod achdesk;
 mod achwin;
+mod ovtrainer;
 mod padnav;
 mod launchedit;
 mod artpick;
@@ -918,6 +919,8 @@ pub struct App {
     /// The controller / keyboard highlight is drawn: only after a direction or A was pressed.
     ov_lit: bool,
     ov_ach: Option<ovwin::OvAch>,
+    /// The overlay's trainer panel while it is open.
+    ov_trainer: Option<ovtrainer::Panel>,
     /// The overlay's Desktop browser: its toolbar (switches, filter, sort, search).
     ov_desk: Option<achwin::AchWin>,
     ov_was_open: bool,
@@ -1288,6 +1291,7 @@ impl App {
             ov_focus: ovwin::OvFocus::default(),
             ov_lit: false,
             ov_ach: None,
+            ov_trainer: None,
             ov_desk: None,
             ov_was_open: false,
             ov_pids: None,
@@ -1622,7 +1626,7 @@ impl App {
 
     /// After Play: starts the game's trainer too when it is set to start with the game.
     fn start_trainer_with_game(&mut self, entry: &Entry, started: String) {
-        let Some(i) = crate::trainer::get(&entry.key()).filter(|i| i.auto) else {
+        let Some(i) = crate::trainer::get(&entry.key()).filter(|i| i.auto && self.settings.data.overlay.trainer_button) else {
             self.say(started);
             return;
         };
@@ -1819,7 +1823,12 @@ impl App {
         self.lact.follow(self.settings.data.lact_on_suspend && any_suspended, &self.settings.data.lact_suspend_profile);
         let live: std::collections::HashSet<String> = self.procs.iter().filter(|(_, v)| !v.is_empty()).map(|(k, _)| k.clone()).collect();
         achievements::set_running(live.clone());
-        crate::playtime::tick(&live);
+        let frozen: std::collections::HashSet<String> = if self.settings.data.playtime_skip_suspended {
+            self.procs.iter().filter(|(_, v)| !v.is_empty() && v.iter().all(|p| p.stopped)).map(|(k, _)| k.clone()).collect()
+        } else {
+            Default::default()
+        };
+        crate::playtime::tick(&live, &frozen, self.settings.data.playtime_min_minutes);
         // A started game gets the focus (otherwise it can stay behind Morpheus and run badly until Alt+Tab).
         let running_now: Vec<String> = self
             .procs
@@ -6875,6 +6884,42 @@ if key_row(ui, "Menu", "Home", &mut k.rs_menu, true) { dirty = true; }
                     });
                 toggle_row(ui, &mut o.stats_button, "Performance button (shows / hides the MangoHud HUD)");
                 toggle_row(ui, &mut o.friends_button, "Steam Friends button (only when Steam is installed)");
+                toggle_row(ui, &mut o.trainer_button, "Trainer button in the overlay").on_hover_text("Also covers \"start with the game\".");
+                if toggle_row(ui, &mut self.settings.data.keep_numlock, "Always keep Num Lock on").changed() {
+                    dirty = true;
+                }
+                toggle_row(ui, &mut o.suspend_button, "Suspend button");
+                toggle_row(ui, &mut o.morpheus_button, "Show Morpheus button");
+                toggle_row(ui, &mut o.discord_button, "Discord button");
+                toggle_row(ui, &mut o.browser_button, "Web browser button");
+                toggle_row(ui, &mut o.screenshots_button, "Screenshot folder button (Pictures/Screenshots)");
+                toggle_row(ui, &mut o.battery, "Battery");
+                for (label, keys) in [("Record gameplay shortcut", &mut self.settings.data.record_keys), ("Record recent shortcut", &mut self.settings.data.replay_keys), ("Streaming shortcut", &mut self.settings.data.stream_keys)] {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(label);
+                        if ui.add(egui::TextEdit::singleline(keys).hint_text("e.g. Alt+F9, empty = no button").desired_width(220.0)).changed() {
+                            dirty = true;
+                        }
+                        if !keys.trim().is_empty() && crate::hotkey::shortcut_codes(keys).is_none() {
+                            ui.colored_label(Color32::from_rgb(240, 160, 50), "Not a shortcut");
+                        }
+                    });
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new("Panels").strong());
+                toggle_row(ui, &mut o.fps_panel, "FPS limiter");
+                toggle_row(ui, &mut o.sound_panel, "Sound panel");
+                ui.add_space(6.0);
+                ui.label(RichText::new("Playtime").strong());
+                if toggle_row(ui, &mut self.settings.data.playtime_skip_suspended, "Subtract suspended time").changed() {
+                    dirty = true;
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Exclude sessions shorter than (minutes, 0 = keep all)");
+                    if ui.add(egui::DragValue::new(&mut self.settings.data.playtime_min_minutes).range(0..=120)).changed() {
+                        dirty = true;
+                    }
+                });
                 if ui.button("Reset").clicked() {
                     // the browser style is set on the Achievements tab, so Reset here leaves it alone
                     let style = o.achievement_style;
@@ -7831,6 +7876,8 @@ impl eframe::App for App {
         self.pad_enter_window(ctx);
         self.log_pad_result(ctx);
         crate::cursor::set_enabled(self.settings.data.hide_cursor);
+        crate::cursor::set_overlay_open(self.overlay_open);
+        crate::numlock::set_enabled(self.settings.data.keep_numlock);
         if (self.pad_active || self.pad_mouse.blocking()) && self.settings.data.hide_cursor {
             ctx.set_cursor_icon(egui::CursorIcon::None); // controller in use: no mouse pointer over Morpheus
         }

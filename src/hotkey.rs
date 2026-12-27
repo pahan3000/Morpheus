@@ -380,6 +380,14 @@ pub fn mangohud_toggle_text() -> Option<String> {
 }
 
 /// The evdev codes of the MangoHud key in settings.json, modifiers first.
+/// Key codes (modifiers first) of a typed shortcut such as "Alt+F9".
+pub fn shortcut_codes(text: &str) -> Option<Vec<u16>> {
+    let (c, _) = parse(text.trim()).ok()?;
+    let mut codes: Vec<u16> = [(c.ctrl, 29), (c.alt, 56), (c.shift, 42), (c.meta, 125)].iter().filter(|m| m.0).map(|m| m.1).collect();
+    codes.push(c.code);
+    Some(codes)
+}
+
 pub fn mangohud_toggle_codes() -> Option<Vec<u16>> {
     let v: serde_json::Value = std::fs::read_to_string(settings_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let (c, _) = parse(v["mangohud_hotkey"].as_str().unwrap_or(crate::settings::DEFAULT_MANGOHUD_HOTKEY).trim()).ok()?;

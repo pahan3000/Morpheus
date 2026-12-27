@@ -142,11 +142,10 @@ fn step_item(f: &mut OvFocus, forward: bool, menu_n: usize, presets: usize, meth
 }
 
 /// The extension's LT / RT: the previous or next panel (main actions, achievement card, FPS, volume).
-fn step_panel(f: &mut OvFocus, forward: bool, menu_n: usize, has_vol: bool, shorts: usize) {
-    let card = menu_n > 2;
+fn step_panel(f: &mut OvFocus, forward: bool, menu_n: usize, card: bool, has_vol: bool, shorts: usize) {
     let mut panels = vec![(OvZone::Menu, 0)];
     if card {
-        panels.push((OvZone::Menu, 2));
+        panels.push((OvZone::Menu, menu_n - 1));
     }
     panels.push((OvZone::Fps, 0));
     if has_vol {
@@ -155,7 +154,7 @@ fn step_panel(f: &mut OvFocus, forward: bool, menu_n: usize, has_vol: bool, shor
     if shorts > 0 {
         panels.push((OvZone::Shortcuts, 0));
     }
-    let here = panels.iter().position(|&(z, m)| z == f.zone && (z != OvZone::Menu || (m == 2) == (card && f.menu == 2)));
+    let here = panels.iter().position(|&(z, m)| z == f.zone && (z != OvZone::Menu || (m != 0) == (card && f.menu == menu_n - 1)));
     let n = panels.len();
     let next = here.map_or(0, |i| (i + if forward { 1 } else { n - 1 }) % n);
     let (zone, menu) = panels[next];
@@ -232,6 +231,42 @@ pub(super) fn nav(f: &mut OvFocus, d: Dir, menu_n: usize, presets: usize, method
         },
     }
     None
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Item {
+    Suspend,
+    Trainer,
+    Exit,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Short {
+    Stats,
+    Friends,
+    Morpheus,
+    Discord,
+    Browser,
+    Screenshots,
+    Record,
+    Replay,
+    Stream,
+}
+
+impl Short {
+    fn look(self) -> (Option<egui::ImageSource<'static>>, &'static str, &'static str) {
+        match self {
+            Short::Stats => (Some(egui::include_image!("../assets/performance.png")), "", "Show / hide the MangoHud performance overlay"),
+            Short::Friends => (Some(egui::include_image!("../assets/friends.png")), "", "Steam Friends"),
+            Short::Morpheus => (None, "Morpheus", "Show Morpheus"),
+            Short::Discord => (None, "Discord", "Open Discord"),
+            Short::Browser => (None, "Browser", "Open the web browser"),
+            Short::Screenshots => (None, "Shots", "Open the screenshot folder"),
+            Short::Record => (None, "Record", "Press your record shortcut"),
+            Short::Replay => (None, "Replay", "Press your record-recent shortcut"),
+            Short::Stream => (None, "Stream", "Press your streaming shortcut"),
+        }
+    }
 }
 
 /// State of the achievement browser while it is open.
@@ -812,7 +847,7 @@ fn card_frame_xy(px: f32, py: f32, k: f32) -> egui::Frame {
         .inner_margin(vec2(px, py))
 }
 
-fn card_frame(pad: f32, k: f32) -> egui::Frame {
+pub(super) fn card_frame(pad: f32, k: f32) -> egui::Frame {
     card_frame_xy(pad, pad, k)
 }
 
@@ -866,6 +901,14 @@ impl App {
         ctx.request_repaint_after(std::time::Duration::from_millis(30));
     }
 
+    fn open_outside(&mut self, what: &str) -> bool {
+        let ok = std::process::Command::new("xdg-open").arg(what).spawn().is_ok();
+        if !ok {
+            self.say("xdg-open is not available");
+        }
+        ok
+    }
+
     pub(super) fn overlay_window(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         if self.overlay_open && crate::hotkey::guide_resumed_within(2000) {
             crate::advanced::overlay_log("guide: overlay blocked right after resuming a suspended game");
@@ -874,7 +917,14 @@ impl App {
         if !self.overlay_open {
             if self.ov_was_open {
                 let pids = self.ov_pids.take().unwrap_or_default();
+                let away = crate::windows::KEEP_FOCUS.load(std::sync::atomic::Ordering::Relaxed);
                 crate::windows::end_overlay(&pids, self.ov_aside, self.settings.data.overlay.restore_game);
+                if !away && self.settings.data.overlay.trainer_button {
+                    if let Some((key, name, RunState::Running)) = self.running_game() {
+                        crate::trainercheats::apply(&key, &name);
+                    }
+                }
+                self.ov_trainer = None;
                 // The overlay's window is removed at the end of a frame: make sure a few more come.
                 // Taking the window away can leave its last picture on screen (the compositor holds on to it
                 // until something else happens). Paint it empty and click-through first, then drop it.
@@ -912,6 +962,7 @@ impl App {
             self.ov_lit = false;
             self.ov_fps_edit = None;
             self.ov_ach = None;
+            self.ov_trainer = None;
             let (pids, trainer_pids) = game.as_ref().map(|g| procs::game_pids_split(&g.0)).unwrap_or_default();
             let os = self.settings.data.overlay;
             let game_key = game.as_ref().map(|g| g.0.clone()).unwrap_or_default();
@@ -944,12 +995,12 @@ impl App {
         // The library's art (Steam, local file or SteamGridDB), not only the entry's own cover: that was why it was empty.
         let cover = entry.as_ref().and_then(|e| self.art(e).0);
         let banner = entry.as_ref().and_then(|e| self.art(e).1).or_else(|| cover.clone());
-        let battery = overlay::battery();
+        let battery = overlay::battery().filter(|_| self.settings.data.overlay.battery);
         let fps_now = self.settings.toggles_for(&fps_key);
         let presets: Vec<f64> = self.settings.shown_presets();
         let total_text = crate::playtime::hours_text(crate::playtime::total(&fps_key));
         let session_text = crate::playtime::clock_text(crate::playtime::session(&fps_key).unwrap_or_default());
-        let vol = Some((overlay::game_volume(&fps_key).unwrap_or(1.0), overlay::game_muted(&fps_key)));
+        let vol = self.settings.data.overlay.sound_panel.then(|| (overlay::game_volume(&fps_key).unwrap_or(1.0), overlay::game_muted(&fps_key)));
 
         // The achievement list is only worked out while it is needed (browser open, or something pinned).
         let pins = achievements::pins(&fps_key);
@@ -965,20 +1016,41 @@ impl App {
             _ => Vec::new(),
         };
         let has_pinned = all_rows.iter().any(|r| r.pinned);
-        let menu_n = 2 + usize::from(ach.is_some() && os.achievement_card);
+        let suspended_now = game_state == RunState::Suspended;
+        let items: Vec<Item> = [(os.suspend_button || suspended_now).then_some(Item::Suspend), os.trainer_button.then_some(Item::Trainer), Some(Item::Exit)].into_iter().flatten().collect();
+        let has_card = ach.is_some() && os.achievement_card;
+        let menu_n = items.len() + usize::from(has_card);
 
         let mut new_fps: Option<Option<f64>> = None;
         let mut new_method: Option<FpsMethod> = None;
         let (mut close, mut exit_game, mut suspend) = (false, false, false);
-        let (mut stats_click, mut friends_click) = (false, false);
+        let mut short_click: Option<Short> = None;
+        let mut open_trainer = false;
+        let mut trainer_click: Option<usize> = None;
         let mut new_vol: Option<f32> = None;
         let mut new_mute: Option<bool> = None;
         let mut pin_sel = false;
         let mut open_browser = false;
 
-        // The buttons at the bottom left, in the order they are drawn (true = Steam Friends).
+        // The buttons at the bottom left, in the order they are drawn.
         let friends_on = os.friends_button && crate::ovfs::steam_installed();
-        let shorts: Vec<bool> = [os.stats_button.then_some(false), friends_on.then_some(true)].into_iter().flatten().collect();
+        let keys = |t: &str| crate::hotkey::shortcut_codes(t).is_some();
+        let shorts: Vec<Short> = [
+            os.stats_button.then_some(Short::Stats),
+            friends_on.then_some(Short::Friends),
+            os.morpheus_button.then_some(Short::Morpheus),
+            os.discord_button.then_some(Short::Discord),
+            os.browser_button.then_some(Short::Browser),
+            os.screenshots_button.then_some(Short::Screenshots),
+            keys(&self.settings.data.record_keys).then_some(Short::Record),
+            keys(&self.settings.data.replay_keys).then_some(Short::Replay),
+            keys(&self.settings.data.stream_keys).then_some(Short::Stream),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        // a hidden FPS panel can't take the focus
+        let fps_ok = os.fps_panel;
 
         // ---- controller
         let step_fps = |cur: Option<f64>, forward: bool| -> Option<f64> {
@@ -994,6 +1066,11 @@ impl App {
             Some(presets[to])
         };
         for ev in std::mem::take(&mut self.ov_events) {
+            if self.ov_trainer.is_some() {
+                self.ov_lit = true;
+                close |= self.trainer_pad(ev, &fps_key, &game_name, actions);
+                continue;
+            }
             if let Some(b) = self.ov_ach.as_mut() {
                 // The achievement browser has the controller (the Desktop preset's switches first).
                 if self.ov_desk.as_mut().is_some_and(|w| w.bar_pad(ev, b.sel)) {
@@ -1029,8 +1106,19 @@ impl App {
                 continue;
             }
             match ev {
-                PadEvent::LB | PadEvent::RB if extension => step_item(&mut self.ov_focus, ev == PadEvent::RB, menu_n, presets.len(), FpsMethod::PICKABLE.len(), vol.is_some(), shorts.len()),
-                PadEvent::LT | PadEvent::RT if extension => step_panel(&mut self.ov_focus, ev == PadEvent::RT, menu_n, vol.is_some(), shorts.len()),
+                PadEvent::LB | PadEvent::RB | PadEvent::LT | PadEvent::RT if extension => {
+                    // step on until the focus is on something that is shown
+                    for _ in 0..40 {
+                        if matches!(ev, PadEvent::LB | PadEvent::RB) {
+                            step_item(&mut self.ov_focus, ev == PadEvent::RB, menu_n, presets.len(), FpsMethod::PICKABLE.len(), vol.is_some(), shorts.len());
+                        } else {
+                            step_panel(&mut self.ov_focus, ev == PadEvent::RT, menu_n, has_card, vol.is_some(), shorts.len());
+                        }
+                        if fps_ok || self.ov_focus.zone != OvZone::Fps {
+                            break;
+                        }
+                    }
+                }
                 PadEvent::Dir(d) => {
                     let mut f = self.ov_focus;
                     if let Some(dv) = nav(&mut f, d, menu_n, presets.len(), FpsMethod::PICKABLE.len(), vol.is_some(), shorts.len()) {
@@ -1038,13 +1126,23 @@ impl App {
                             new_vol = Some(((new_vol.unwrap_or(v) + dv) * 100.0).round().clamp(0.0, 100.0) / 100.0);
                         }
                     }
+                    if !fps_ok && f.zone == OvZone::Fps {
+                        if self.ov_focus.zone == OvZone::Menu && vol.is_some() {
+                            f.zone = OvZone::Volume;
+                        } else if self.ov_focus.zone == OvZone::Volume {
+                            (f.zone, f.menu) = (OvZone::Menu, 0);
+                        } else {
+                            f = self.ov_focus;
+                        }
+                    }
                     self.ov_focus = f;
                 }
                 PadEvent::A => match self.ov_focus.zone {
-                    OvZone::Menu => match self.ov_focus.menu {
-                        0 => suspend = true,
-                        1 => exit_game = true,
-                        _ => open_browser = true,
+                    OvZone::Menu => match items.get(self.ov_focus.menu) {
+                        Some(Item::Suspend) => suspend = true,
+                        Some(Item::Trainer) => open_trainer = true,
+                        Some(Item::Exit) => exit_game = true,
+                        None => open_browser = true,
                     },
                     OvZone::Fps => match self.ov_focus.row {
                         0 => new_fps = presets.get(self.ov_focus.col).map(|p| Some(*p)),
@@ -1052,16 +1150,12 @@ impl App {
                         _ => new_method = FpsMethod::PICKABLE.get(self.ov_focus.col).map(|m| fps_now.fps_method.after_click(*m)),
                     },
                     OvZone::Volume => new_mute = vol.map(|(_, m)| !m),
-                    OvZone::Shortcuts => match shorts.get(self.ov_focus.col) {
-                        Some(true) => friends_click = true,
-                        Some(false) => stats_click = true,
-                        None => {}
-                    },
+                    OvZone::Shortcuts => short_click = shorts.get(self.ov_focus.col).copied(),
                 },
                 PadEvent::X => new_mute = vol.map(|(_, m)| !m),
                 PadEvent::Y if ach.is_some() => open_browser = true,
-                PadEvent::LB => new_fps = step_fps(new_fps.unwrap_or(fps_now.fps), false).map(Some),
-                PadEvent::RB => new_fps = step_fps(new_fps.unwrap_or(fps_now.fps), true).map(Some),
+                PadEvent::LB if fps_ok => new_fps = step_fps(new_fps.unwrap_or(fps_now.fps), false).map(Some),
+                PadEvent::RB if fps_ok => new_fps = step_fps(new_fps.unwrap_or(fps_now.fps), true).map(Some),
                 PadEvent::LT | PadEvent::RT => {
                     if let Some((v, _)) = vol {
                         let dv = if ev == PadEvent::LT { -0.05 } else { 0.05 };
@@ -1094,7 +1188,9 @@ impl App {
         let browser = self.ov_ach.clone();
         let focus = self.ov_focus;
         let lit = self.ov_lit;
-        let ov_has_browser = browser.is_some();
+        let trainer = self.ov_trainer;
+        let trainer_rows = trainer.map(|_| super::ovtrainer::rows(&fps_key, &game_name));
+        let ov_has_browser = browser.is_some() || trainer.is_some();
         let (mut tab_click, mut row_click, mut pin_click, mut close_browser, mut scroll_done) = (None::<usize>, None::<usize>, None::<usize>, false, false);
         let sony_prompts = match os.prompt_style {
             crate::ovfs::PromptStyle::Auto => self.pad.sony(),
@@ -1196,6 +1292,10 @@ impl App {
                 });
             });
 
+            if let (Some(p), Some((status, rows))) = (trainer, &trainer_rows) {
+                trainer_click = super::ovtrainer::draw(ctx, k, p, status, rows, lit, opal().menu_sel);
+            }
+
             let menu_focus = |i: usize| lit && focus.zone == OvZone::Menu && focus.menu == i && !ov_has_browser;
 
             // ---- left column: Suspend / Exit Game, then the achievements card
@@ -1220,18 +1320,27 @@ impl App {
                         resp.clicked()
                     };
                     let suspended = game_state == RunState::Suspended;
-                    if row(ui, 0, if suspended { super::ic::PLAY } else { super::ic::PAUSE }, if suspended { "Resume" } else { "Suspend" }) {
-                        suspend = true;
-                    }
-                    if row(ui, 1, super::ic::CLOSE, "Exit Game") {
-                        exit_game = true;
+                    for (i, item) in items.iter().enumerate() {
+                        let (icon, text) = match item {
+                            Item::Suspend if suspended => (super::ic::PLAY, "Resume"),
+                            Item::Suspend => (super::ic::PAUSE, "Suspend"),
+                            Item::Trainer => (super::ic::GAMEPAD, "Trainer"),
+                            Item::Exit => (super::ic::CLOSE, "Exit Game"),
+                        };
+                        if row(ui, i, icon, text) {
+                            match item {
+                                Item::Suspend => suspend = true,
+                                Item::Trainer => open_trainer = true,
+                                Item::Exit => exit_game = true,
+                            }
+                        }
                     }
                 });
 
                 // Achievements card laid out like the Playnite overlay's (everything there x 1.2): a small icon at
                 // the left; beside it the header, the name, the description, the rarity, then the count and a slim bar.
                 if let Some((got, total)) = ach.filter(|_| os.achievement_card) {
-                    let on = menu_focus(2);
+                    let on = menu_focus(items.len());
                     let recent = all_rows.iter().filter(|r| r.is_unlocked()).max_by_key(|r| r.unlocked.unwrap_or(0)).cloned();
                     let panel = recent.clone().or_else(|| all_rows.iter().find(|r| r.pinned).cloned());
                     // Nothing unlocked and nothing pinned: the Playnite overlay's empty card, a plain grey tile and two lines.
@@ -1335,6 +1444,7 @@ impl App {
             let in_fps = |row: usize, col: usize| lit && focus.zone == OvZone::Fps && focus.row == row && focus.col == col && !ov_has_browser;
             egui::Area::new(egui::Id::new("ov_mid")).fixed_pos(at(784.0, 100.0)).order(egui::Order::Foreground).show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 16.0 * k;
+                if os.fps_panel {
                 card_frame(snap(20.0 * k), k).show(ui, |ui| {
                     let w = snap(380.0 * k);
                     ui.set_width(w);
@@ -1395,6 +1505,7 @@ impl App {
                         }
                     });
                 });
+                }
                 if let Some((v, muted)) = vol {
                     let on = lit && focus.zone == OvZone::Volume && !ov_has_browser;
                     let resp = card_frame(snap(20.0 * k), k)
@@ -1633,29 +1744,33 @@ impl App {
             }
 
             // ---- bottom left: performance (MangoHud) and Steam Friends, like the Playnite shortcut buttons
-            if (os.stats_button || friends_on) && !(ov_has_browser && show_prompts) {
+            if !shorts.is_empty() && !(ov_has_browser && show_prompts) {
                 egui::Area::new(egui::Id::new("ov_shortcuts")).anchor(Align2::LEFT_BOTTOM, vec2(46.0 * k, -30.0 * k)).order(egui::Order::Foreground).show(ctx, |ui| {
                     card_frame(snap(10.0 * k), k).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = snap(8.0 * k);
+                        ui.set_max_width(snap(440.0 * k));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(snap(8.0 * k), snap(8.0 * k));
                             let side = snap(64.0 * k);
-                            let button = |ui: &mut egui::Ui, friends: bool, src: egui::ImageSource<'static>, tip: &str| -> bool {
-                                let (rect, resp) = ui.allocate_exact_size(vec2(side, side), Sense::click());
-                                let on = lit && focus.zone == OvZone::Shortcuts && shorts.get(focus.col) == Some(&friends) && !ov_has_browser;
+                            for (i, short) in shorts.iter().enumerate() {
+                                let (src, label, tip) = short.look();
+                                let width = if src.is_some() { side } else { snap(100.0 * k) };
+                                let (rect, resp) = ui.allocate_exact_size(vec2(width, side), Sense::click());
+                                let on = lit && focus.zone == OvZone::Shortcuts && focus.col == i && !ov_has_browser;
                                 if on {
                                     ui.painter().rect_filled(rect, 10.0 * k, opal().menu_sel);
                                 } else if resp.hovered() {
                                     ui.painter().rect_filled(rect, 10.0 * k, opal().selected);
                                 }
-                                let icon = Rect::from_center_size(rect.center(), vec2(32.0 * k, 32.0 * k));
-                                egui::Image::new(src).tint(Color32::from_white_alpha(if on || resp.hovered() { 255 } else { 200 })).paint_at(ui, icon);
-                                resp.on_hover_text(tip).clicked()
-                            };
-                            if os.stats_button && button(ui, false, egui::include_image!("../assets/performance.png"), "Show / hide the MangoHud performance overlay") {
-                                stats_click = true;
-                            }
-                            if friends_on && button(ui, true, egui::include_image!("../assets/friends.png"), "Steam Friends") {
-                                friends_click = true;
+                                let white = Color32::from_white_alpha(if on || resp.hovered() { 255 } else { 200 });
+                                match src {
+                                    Some(src) => egui::Image::new(src).tint(white).paint_at(ui, Rect::from_center_size(rect.center(), vec2(32.0 * k, 32.0 * k))),
+                                    None => {
+                                        ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, FontId::proportional(18.0 * k), white);
+                                    }
+                                }
+                                if resp.on_hover_text(tip).clicked() {
+                                    short_click = Some(*short);
+                                }
                             }
                         });
                     });
@@ -1664,7 +1779,7 @@ impl App {
 
             // ---- button prompts, as in the extension: a bar at the bottom; the achievement browser instead has
             // PIN in the bottom left corner and BACK in the bottom right one
-            if show_prompts {
+            if show_prompts && trainer.is_none() {
                 let u = k * 1.2; // the extension's unit at this screen size
                 let [a, b, x, y] = hint_names;
                 if ov_has_browser {
@@ -1726,24 +1841,65 @@ impl App {
             }
         }
         if close_browser {
+            self.ov_trainer = None;
             self.ov_ach = None;
         }
         if open_browser && self.ov_ach.is_none() {
             self.ov_ach = Some(OvAch::opened());
         }
-        if stats_click {
-            if game_state == RunState::Suspended {
-                self.say("Resume the game first");
-            } else {
+        if open_trainer {
+            self.ov_trainer = Some(Default::default());
+        }
+        if let Some(p) = self.ov_trainer.as_mut() {
+            p.scroll = false;
+        }
+        if let Some(i) = trainer_click {
+            close |= self.trainer_row(i, &fps_key, &game_name, actions);
+        }
+        // whatever opens another window keeps the focus there
+        let mut leave = false;
+        match short_click {
+            Some(Short::Stats) if game_state == RunState::Suspended => self.say("Resume the game first"),
+            Some(Short::Stats) => {
                 // the overlay closes so the game gets the key
                 self.overlay_open = false;
                 crate::ovfs::press_hud_key();
             }
+            Some(Short::Friends) => {
+                crate::ovfs::open_friends();
+                leave = true;
+            }
+            Some(Short::Morpheus) => {
+                self.focus_window = true;
+                leave = true;
+            }
+            Some(Short::Discord) => leave = self.open_outside("discord://"),
+            Some(Short::Browser) => leave = self.open_outside("https://www.google.com"),
+            Some(Short::Screenshots) => {
+                let dir = dirs::picture_dir().unwrap_or_default().join("Screenshots");
+                let _ = std::fs::create_dir_all(&dir);
+                leave = self.open_outside(&dir.to_string_lossy());
+            }
+            Some(s @ (Short::Record | Short::Replay | Short::Stream)) => {
+                let d = &self.settings.data;
+                let text = match s {
+                    Short::Record => &d.record_keys,
+                    Short::Replay => &d.replay_keys,
+                    _ => &d.stream_keys,
+                };
+                if let Some(codes) = crate::hotkey::shortcut_codes(text) {
+                    self.overlay_open = false;
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(700));
+                        if let Err(e) = crate::ovfs::uinput_press(&codes) {
+                            crate::ui::note(format!("Couldn't press the shortcut: /dev/uinput: {e}"));
+                        }
+                    });
+                }
+            }
+            None => {}
         }
-        if friends_click {
-            crate::ovfs::open_friends();
-            // The friends window is Steam's: the overlay closes and Morpheus leaves the focus alone (the game
-            // is not brought back by force, so the friends list is not pushed behind it).
+        if leave {
             crate::windows::KEEP_FOCUS.store(true, std::sync::atomic::Ordering::Relaxed);
             self.overlay_open = false;
         }
@@ -1822,7 +1978,7 @@ mod tests {
         assert!(f.zone == OvZone::Menu && f.menu == 0);
         let mut seen = Vec::new();
         for _ in 0..4 {
-            step_panel(&mut f, true, 3, true, 0);
+            step_panel(&mut f, true, 3, true, true, 0);
             seen.push((f.zone == OvZone::Menu, f.zone == OvZone::Fps, f.menu));
         }
         assert_eq!(seen, [(true, false, 2), (false, true, 2), (false, false, 2), (true, false, 0)]);
