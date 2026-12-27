@@ -321,7 +321,7 @@ struct Scratch {   // up to three vector registers, saved as full YMM on the sta
 inline x86::Inst::Id Id(const char* name) { return x86::Inst::Id(InstAPI::stringToInstId(Arch::kX64, name, strlen(name))); }
 
 inline bool Emit(x86::Assembler& a, const ZydisDecodedInstruction& in, const ZydisDecodedOperand* ops,
-                 uint64_t rip, bool fastPs, bool fastPd) {
+                 uint64_t rip, bool fastPs, bool fastPd, bool experimental = false) {
     if (in.encoding != ZYDIS_INSTRUCTION_ENCODING_VEX) return false;
     const char* name = ZydisMnemonicGetString(in.mnemonic);
     if (!name) return false;
@@ -409,6 +409,29 @@ inline bool Emit(x86::Assembler& a, const ZydisDecodedInstruction& in, const Zyd
         a.shl(tmp, 16);
         a.or_(x86::gpd(g), tmp);
         a.pop(tmp.r64()); a.popfq();
+        t.restore(a);
+        return true;
+    }
+
+    // ---- dword permute by index (Experimental): d[i] = src[idx[i] & 7] ----
+    if (experimental && wide && (!strcmp(name, "vpermd") || !strcmp(name, "vpermps"))) {
+        const int idx = VecId(ops[1]), s2 = VecId(ops[2]);
+        if (d < 0 || idx < 0) return false;
+        x86::Mem m;
+        if (s2 < 0 && !MakeMem(in, ops[2], rip, 96, m)) return false;
+        Scratch t(a, 3, d, idx, s2);
+        const x86::Ymm lo = x86::ymm(t.r[0]), hi = x86::ymm(t.r[1]), mask = x86::ymm(t.r[2]);
+        int src = s2;
+        if (s2 < 0) { src = t.r[1]; m.setSize(32); a.vmovups(hi, m); }
+        a.vperm2f128(lo, x86::ymm(src), x86::ymm(src), 0x00);   // low four in both lanes
+        a.vperm2f128(hi, x86::ymm(src), x86::ymm(src), 0x11);   // high four in both lanes
+        a.vpermilps(lo, lo, x86::ymm(idx));
+        a.vpermilps(hi, hi, x86::ymm(idx));
+        a.vextractf128(x86::xmm(t.r[2]), x86::ymm(idx), 1);     // index bit 2 picks lo or hi
+        a.vpslld(x86::xmm(t.r[2]), x86::xmm(t.r[2]), 29);
+        a.vpslld(x86::xmm(d), x86::xmm(idx), 29);
+        a.vinsertf128(mask, x86::ymm(d), x86::xmm(t.r[2]), 1);
+        a.vblendvps(x86::ymm(d), lo, hi, mask);
         t.restore(a);
         return true;
     }
@@ -570,10 +593,10 @@ def rep(a, b):
     global s
     a = a.encode().replace(b'\n', nl); b = b.encode().replace(b'\n', nl)
     assert s.count(a) == 1, (a, s.count(a)); s = s.replace(a, b)
-rep("class RuntimeEmitter {", "static int g_fastVex = 1;\nstatic volatile LONG g_fastVexSnippets = 0;\n#include \"fastvex.h\"\n\nclass RuntimeEmitter {")
-rep("        m_traceAux = -1;\n        int yd = -1;\n", "        m_traceAux = -1;\n        if (g_hostAvx && g_fastVex && ops.size() >= 2 &&\n            fastvex::Emit(a, inst, ops.data(), origRIP, g_fmaMode == 1, g_fastFmaDouble != 0)) {\n            InterlockedIncrement(&g_fastVexSnippets);\n            return true;\n        }\n        int yd = -1;\n")
-rep('    g_fastFmaDouble = static_cast<int>(GetPrivateProfileIntW(L"rcjit", L"FastFmaDouble", 0, ini));\n', '    g_fastFmaDouble = static_cast<int>(GetPrivateProfileIntW(L"rcjit", L"FastFmaDouble", 0, ini));\n    g_fastVex = static_cast<int>(GetPrivateProfileIntW(L"rcjit", L"FastVex", 1, ini));\n')
-rep("static void DumpDiagnosticEmulationStats() noexcept {\n", "static void DumpDiagnosticEmulationStats() noexcept {\n    Log(\"FASTVEX snippets=%ld enabled=%d\\r\\n\", static_cast<long>(g_fastVexSnippets), g_fastVex);\n")
+rep("class RuntimeEmitter {", "static int g_fastVex = 1;\nstatic int g_experimental = 0;\nstatic volatile LONG g_fastVexSnippets = 0;\n#include \"fastvex.h\"\n\nclass RuntimeEmitter {")
+rep("        m_traceAux = -1;\n        int yd = -1;\n", "        m_traceAux = -1;\n        if (g_hostAvx && g_fastVex && ops.size() >= 2 &&\n            fastvex::Emit(a, inst, ops.data(), origRIP, g_fmaMode == 1, g_fastFmaDouble != 0, g_experimental != 0)) {\n            InterlockedIncrement(&g_fastVexSnippets);\n            return true;\n        }\n        int yd = -1;\n")
+rep('    g_fastFmaDouble = static_cast<int>(GetPrivateProfileIntW(L"rcjit", L"FastFmaDouble", 0, ini));\n', '    g_fastFmaDouble = static_cast<int>(GetPrivateProfileIntW(L"rcjit", L"FastFmaDouble", 0, ini));\n    g_fastVex = static_cast<int>(GetPrivateProfileIntW(L"rcjit", L"FastVex", 1, ini));\n    g_experimental = static_cast<int>(GetPrivateProfileIntW(L"rcjit", L"Experimental", 0, ini));\n')
+rep("static void DumpDiagnosticEmulationStats() noexcept {\n", "static void DumpDiagnosticEmulationStats() noexcept {\n    Log(\"FASTVEX snippets=%ld enabled=%d experimental=%d\\r\\n\", static_cast<long>(g_fastVexSnippets), g_fastVex, g_experimental);\n")
 open('RuntimeCompatJIT.cpp', 'wb').write(s)
 PY
 ) || echo "WARNING: the AVX1 fast translations no longer fit the translator's source; building without them"

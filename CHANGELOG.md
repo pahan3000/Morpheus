@@ -104,6 +104,10 @@ A small game launcher for Linux (Rust + egui). First version:
     `localconfig.vdf.morpheus-backup` before the first change.
   - Saved in `~/.config/morpheus/launch_options.json`; what Morpheus wrote in `steam_applied.json`.
 
+## Experimental: faster index shuffle
+
+- RCJIT "Experimental" preset: vpermd / vpermps done with AVX instructions instead of one value at a time.
+
 ## Experimental preset, HLX FSR 4 for HelixSR
 
 - RCJIT: "Legacy" preset replaced by "Experimental".
