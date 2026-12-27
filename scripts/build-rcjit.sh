@@ -76,31 +76,64 @@ rep("static void PromoteHotSites() noexcept {\n", r"""// ShortJmp: a site that c
 // reaches a 5-byte JMP placed in nearby inter-function CC padding. No following byte is touched.
 static int g_shortJmp = 1;
 
+// A CC run with one spare byte on each side of the `want` bytes we take.
+static bool FreeSlot(uintptr_t c, int want, const MEMORY_BASIC_INFORMATION& home, MEMORY_BASIC_INFORMATION& mbi) noexcept {
+    const uintptr_t lo = reinterpret_cast<uintptr_t>(mbi.BaseAddress);
+    if (mbi.RegionSize == 0 || c - 1 < lo || c + want + 1 > lo + mbi.RegionSize) {
+        if (!VirtualQuery(reinterpret_cast<const void*>(c - 1), &mbi, sizeof(mbi))) return false;
+        if (c + want + 1 > reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize) return false;
+    }
+    if (mbi.State != MEM_COMMIT || mbi.AllocationBase != home.AllocationBase ||
+        (mbi.Protect & 0xF0u) == 0 || (mbi.Protect & PAGE_GUARD) != 0) return false;
+    const uint8_t* p = reinterpret_cast<const uint8_t*>(c - 1);
+    for (int i = 0; i < want + 2; ++i) if (p[i] != 0xCC) return false;
+    DWORD64 base = 0;
+    return !RtlLookupFunctionEntry(c, &base, nullptr) && !RtlLookupFunctionEntry(c + want - 1, &base, nullptr);
+}
+
+// Returns where the site's 2-byte jump should land: a 5-byte JMP to target, or the first of a
+// chain of 2-byte jumps through small gaps that ends at one.
 static uint8_t* InstallCave(uintptr_t site, const void* target) noexcept {
     MEMORY_BASIC_INFORMATION home{};
     if (!VirtualQuery(reinterpret_cast<const void*>(site), &home, sizeof(home))) return nullptr;
-    const uintptr_t next = site + 2;
-    for (uintptr_t c = next - 128; c <= next + 127; ++c) {
+    for (int dir = -1; dir <= 1; dir += 2) {
+        uintptr_t hop[24]; int hops = 0;
+        uintptr_t cur = site;
         MEMORY_BASIC_INFORMATION mbi{};
-        if (!VirtualQuery(reinterpret_cast<const void*>(c - 1), &mbi, sizeof(mbi)) ||
-            mbi.State != MEM_COMMIT || mbi.AllocationBase != home.AllocationBase ||
-            (mbi.Protect & 0xF0u) == 0 || (mbi.Protect & PAGE_GUARD) != 0 ||
-            reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize < c + 6) continue;
-        const uint8_t* b = reinterpret_cast<const uint8_t*>(c - 1);
-        int n = 0;
-        while (n < 7 && b[n] == 0xCC) ++n;     // 1 spare byte on each side of the 5 we use
-        if (n < 7) continue;
-        DWORD64 base = 0;
-        if (RtlLookupFunctionEntry(c, &base, nullptr) || RtlLookupFunctionEntry(c + 4, &base, nullptr)) continue;
-        const intptr_t rel = reinterpret_cast<intptr_t>(target) - static_cast<intptr_t>(c + 5);
-        if (rel < INT32_MIN || rel > INT32_MAX) return nullptr;
-        if (!EnsureWritable(c, 5)) continue;
-        uint8_t* p = reinterpret_cast<uint8_t*>(c);
-        const int32_t r32 = static_cast<int32_t>(rel);
-        std::memcpy(p + 1, &r32, 4);
-        p[0] = 0xE9;
-        FlushInstructionCache(GetCurrentProcess(), p, 5);
-        return p;
+        for (;;) {
+            const uintptr_t next = cur + 2;
+            uintptr_t cave = 0;
+            for (uintptr_t c = next - 128; c <= next + 127 && !cave; ++c)
+                if (FreeSlot(c, 5, home, mbi)) cave = c;
+            if (cave) {
+                const intptr_t rel = reinterpret_cast<intptr_t>(target) - static_cast<intptr_t>(cave + 5);
+                if (rel < INT32_MIN || rel > INT32_MAX || !EnsureWritable(cave, 5)) break;
+                for (int i = 0; i < hops; ++i) if (!EnsureWritable(hop[i], 2)) return nullptr;
+                uint8_t* p = reinterpret_cast<uint8_t*>(cave);
+                const int32_t r32 = static_cast<int32_t>(rel);
+                std::memcpy(p + 1, &r32, 4);
+                p[0] = 0xE9;
+                FlushInstructionCache(GetCurrentProcess(), p, 5);
+                uintptr_t to = cave;
+                for (int i = hops - 1; i >= 0; --i) {
+                    uint8_t* h = reinterpret_cast<uint8_t*>(hop[i]);
+                    h[1] = static_cast<uint8_t>(to - (hop[i] + 2));
+                    h[0] = 0xEB;
+                    FlushInstructionCache(GetCurrentProcess(), h, 2);
+                    to = hop[i];
+                }
+                return reinterpret_cast<uint8_t*>(to);
+            }
+            if (hops == 24) break;
+            uintptr_t step = 0;   // the farthest small gap in this direction
+            for (int d = dir < 0 ? 128 : 127; d > 0 && !step; --d) {
+                const uintptr_t c = dir < 0 ? next - d : next + d;
+                if (c != cur && FreeSlot(c, 2, home, mbi)) step = c;
+            }
+            if (!step) break;
+            hop[hops++] = step;
+            cur = step;
+        }
     }
     return nullptr;
 }
