@@ -100,6 +100,11 @@ A small game launcher for Linux (Rust + egui). First version:
     `localconfig.vdf.morpheus-backup` before the first change.
   - Saved in `~/.config/morpheus/launch_options.json`; what Morpheus wrote in `steam_applied.json`.
 
+## GPU booster switch and RCJIT preset
+
+- Settings → Maintenance → GPU booster: remove or restore CachyOS's GPU Boosters.
+- RCJIT: new "Recommended" preset (the old one is now "Original") and checkboxes for the speed fixes.
+
 ## RCJIT more AVX1 translations (experimental)
 
 - Permutes, widening moves, shifts and shuffles now use AVX only.

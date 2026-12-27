@@ -6,6 +6,7 @@ mod emuach;
 mod compatmap;
 mod cursor;
 mod deps;
+mod gpubooster;
 mod exefind;
 mod extras;
 mod fps;

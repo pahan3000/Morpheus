@@ -70,6 +70,12 @@ pub struct RcjitOpts {
     pub audio_profile: bool,
     /// ResumeFallbackMs=
     pub resume_fallback_ms: u32,
+    /// ShortJmp=  2-byte jumps where a normal one does not fit (needs the patched translator)
+    pub short_jmp: bool,
+    /// DropDeadInserts=  skip upper-register writes that are redone at once
+    pub drop_dead_inserts: bool,
+    /// FastVex=  translate common AVX2 operations with AVX1 only
+    pub fast_vex: bool,
 }
 
 impl Default for RcjitOpts {
@@ -96,6 +102,9 @@ impl Default for RcjitOpts {
             diagnostics: true,
             audio_profile: true,
             resume_fallback_ms: 15000,
+            short_jmp: true,
+            drop_dead_inserts: true,
+            fast_vex: true,
         }
     }
 }
@@ -129,6 +138,21 @@ impl RcjitOpts {
             diagnostics: true,
             audio_profile: true,
             resume_fallback_ms: 3000,
+            short_jmp: true,
+            drop_dead_inserts: true,
+            fast_vex: true,
+        }
+    }
+
+    /// The "Recommended" preset: the speed settings measured on an AVX1-only Xeon.
+    pub fn recommended() -> Self {
+        RcjitOpts {
+            early_install: false,
+            fast_fma_double: true,
+            log: false,
+            diagnostics: false,
+            audio_profile: false,
+            ..Self::default()
         }
     }
 
@@ -161,6 +185,9 @@ impl RcjitOpts {
             ("BoostUnnamedHotThread", b(self.boost_unnamed_hot_thread)),
             ("Diagnostics", b(self.diagnostics)),
             ("AudioProfile", b(self.audio_profile)),
+            ("ShortJmp", b(self.short_jmp)),
+            ("DropDeadInserts", b(self.drop_dead_inserts)),
+            ("FastVex", b(self.fast_vex)),
         ]
     }
 
@@ -189,6 +216,9 @@ impl RcjitOpts {
                 "boostthreads" => o.boost_threads = v,
                 "diagnostics" => o.diagnostics = truthy(&v),
                 "audioprofile" => o.audio_profile = truthy(&v),
+                "shortjmp" => o.short_jmp = truthy(&v),
+                "dropdeadinserts" => o.drop_dead_inserts = truthy(&v),
+                "fastvex" => o.fast_vex = truthy(&v),
                 _ => {}
             }
         }
@@ -457,7 +487,15 @@ fn options_body(ui: &mut egui::Ui, o: &mut RcjitOpts) -> bool {
         ui.label("Preset");
         if ui
             .button("Recommended")
-            .on_hover_text("The author's Great Circle config: the game sees AVX1 only and the TheGreatCircle.json profile forces its non-AVX2 path.")
+            .on_hover_text("Fastest tested settings for CPUs without AVX2: all speed fixes and fast maths on, logging off. Untick the fast maths if you see odd physics or flickering.")
+            .clicked()
+        {
+            *o = RcjitOpts::recommended();
+            ch = true;
+        }
+        if ui
+            .button("Original")
+            .on_hover_text("The translator author's Great Circle config (the default): exact maths, logging on.")
             .clicked()
         {
             *o = RcjitOpts::default();
@@ -526,7 +564,13 @@ fn options_body(ui: &mut egui::Ui, o: &mut RcjitOpts) -> bool {
         ch |= ui.checkbox(&mut o.inline_hook_ipfp, "Inline hook for IsProcessorFeaturePresent").changed();
         ch |= ui.checkbox(&mut o.worker, "Extra worker thread").changed();
         ch |= ui.checkbox(&mut o.main_cpu_scan, "Scan the main exe for CPU instructions").changed();
-        ch |= ui.checkbox(&mut o.fast_fma_double, "Fast but not fused packed-double FMA").changed();
+        ch |= ui.checkbox(&mut o.fast_fma_double, "Fast but not fused FMA (all forms)").on_hover_text("FastFmaDouble: much faster multiply-add maths, rounded very slightly differently. Untick if you see odd physics, flickering or crashes.").changed();
+        ui.separator();
+        ui.label(RichText::new("Speed fixes (need \"Build from source\")").strong());
+        ch |= ui.checkbox(&mut o.fast_vex, "AVX-only translations").on_hover_text("FastVex: common AVX2 operations are done with your CPU's AVX instructions, without switching to old SSE ones. Helps CPUs like Sandy and Ivy Bridge.").changed();
+        ch |= ui.checkbox(&mut o.short_jmp, "Short jumps for tight spots").on_hover_text("ShortJmp: stops some instructions from raising a slow exception every time they run.").changed();
+        ch |= ui.checkbox(&mut o.drop_dead_inserts, "Skip repeated register writes").on_hover_text("DropDeadInserts: removes writes that are immediately overwritten.").changed();
+        ui.separator();
         ch |= ui.checkbox(&mut o.log, "Write rcjit.log").changed();
         ui.separator();
         ui.label(RichText::new("Audio and threads (for crackling or desync)").strong());

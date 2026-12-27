@@ -350,6 +350,7 @@ enum SetPage {
     Steam,
     SteamCompat,
     SteamLaunchOption,
+    GpuBooster,
     LocalGames,
     Artwork,
     FpsLimit,
@@ -443,6 +444,7 @@ const SETTINGS_TREE: &[SetGroup] = &[
         (SetPage::Logs, "Logs", "🗒"),
         (SetPage::Folders, "Folder shortcuts", "🗀"),
         (SetPage::SteamLaunchOption, "Steam launch options override", "⌨"),
+        (SetPage::GpuBooster, "GPU booster", "⚡"),
     ] },
 ];
 
@@ -5829,6 +5831,7 @@ impl App {
 
                     
                                     }
+                                    SetPage::GpuBooster => crate::gpubooster::ui(ui),
                                     SetPage::SteamLaunchOption => {
 
                 let mut direct_action: Option<bool> = None;
