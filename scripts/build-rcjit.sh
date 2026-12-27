@@ -159,6 +159,54 @@ rep("""        if (it.int3Only) continue;
 rep("""        const size_t flushedBytes = it.int3Only ? 1 :""","""        if (it.cave) *reinterpret_cast<volatile uint8_t*>(it.site) = 0xEB;
         const size_t flushedBytes = it.int3Only ? 2 :""")
 rep('    g_promoteHits = static_cast<uint32_t>(GetPrivateProfileIntW(L"rcjit", L"PromoteHits", 2, ini));\n','    g_promoteHits = static_cast<uint32_t>(GetPrivateProfileIntW(L"rcjit", L"PromoteHits", 2, ini));\n    g_shortJmp = static_cast<int>(GetPrivateProfileIntW(L"rcjit", L"ShortJmp", 1, ini));\n')
+# report the sites that still raise exceptions, so they can be fixed one by one
+rep("    uint8_t flags{};\n};\n\nstruct FastInt3Hit {", "    uint8_t flags{};\n    mutable std::atomic<uint32_t> hits{ 0 };\n    mutable bool dumped{};\n};\n\nstruct FastInt3Hit {")
+rep("            hit.flags = entry.flags;\n", "            hit.flags = entry.flags;\n            entry.hits.fetch_add(1, std::memory_order_relaxed);\n")
+rep("static void DumpDiagnosticEmulationStats() noexcept {\n", r"""static void LogBytes(const char* tag, uintptr_t from, uintptr_t to) noexcept {
+    for (uintptr_t a = from; a < to; a += 32) {
+        uint8_t b[32]{}; SIZE_T got = 0;
+        const SIZE_T want = to - a < 32 ? to - a : 32;
+        if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(a), b, want, &got) || !got) return;
+        char hex[65]{};
+        for (SIZE_T i = 0; i < got; ++i) {
+            hex[i * 2] = "0123456789ABCDEF"[b[i] >> 4];
+            hex[i * 2 + 1] = "0123456789ABCDEF"[b[i] & 15];
+        }
+        Log("%s %p %s\r\n", tag, reinterpret_cast<void*>(a), hex);
+    }
+}
+
+static void ReportHotInt3Sites() noexcept {
+    for (int rank = 0; rank < 10; ++rank) {
+        const FastInt3Entry* best = nullptr; uint32_t most = 0;
+        for (const FastInt3Entry& e : g_fastInt3Sites) {
+            const uint32_t n = e.hits.load(std::memory_order_relaxed);
+            if (n > most) { most = n; best = &e; }
+        }
+        if (!best || most < 1000) break;
+        const uintptr_t site = best->site.load(std::memory_order_acquire);
+        best->hits.store(0, std::memory_order_relaxed);
+        HMODULE mod = nullptr; wchar_t name[MAX_PATH]{};
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                reinterpret_cast<LPCWSTR>(site), &mod)) GetModuleFileNameW(mod, name, MAX_PATH);
+        const wchar_t* leaf = wcsrchr(name, L'\\');
+        Log("HOT-INT3 hits=%u site=%p rva=0x%llX len=%u module=%ls\r\n", most, reinterpret_cast<void*>(site),
+            static_cast<unsigned long long>(site - reinterpret_cast<uintptr_t>(mod)),
+            static_cast<unsigned>(best->instructionLength), leaf ? leaf + 1 : name);
+        if (rank < 6 && !best->dumped) {
+            best->dumped = true;
+            DWORD64 base = 0;
+            const RUNTIME_FUNCTION* f = RtlLookupFunctionEntry(site, &base, nullptr);
+            if (f && f->EndAddress - f->BeginAddress <= 4096) LogBytes("HOT-FUNC", base + f->BeginAddress, base + f->EndAddress);
+            else LogBytes("HOT-NEAR", site - 192, site + 192);
+        }
+    }
+    for (const FastInt3Entry& e : g_fastInt3Sites) e.hits.store(0, std::memory_order_relaxed);
+}
+
+static void DumpDiagnosticEmulationStats() noexcept {
+    ReportHotInt3Sites();
+""")
 open('RuntimeCompatJIT.cpp','wb').write(s)
 PY
 ) || echo "WARNING: the patch no longer fits the translator's source; building it unpatched"

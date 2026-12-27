@@ -97,6 +97,10 @@ A small game launcher for Linux (Rust + egui). First version:
     `localconfig.vdf.morpheus-backup` before the first change.
   - Saved in `~/.config/morpheus/launch_options.json`; what Morpheus wrote in `steam_applied.json`.
 
+## RCJIT hot spot report
+
+- rcjit.log now lists the spots that raise the most slow exceptions (HOT-INT3).
+
 ## RCJIT speed patch 2
 
 - The translator can now reach free space further away, fixing more slow spots.
