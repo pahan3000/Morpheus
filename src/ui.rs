@@ -238,6 +238,13 @@ pub(crate) mod ic {
 
 const BOLD_FAMILY: &str = "bold";
 const HELIUM_ICO: &str = "helium-ico";
+const SEG: &str = "seg";
+const SEG_SEMI: &str = "seg-semi";
+const SEG_BOLD: &str = "seg-bold";
+
+fn seg(name: &str, size: f32) -> FontId {
+    FontId::new(size, egui::FontFamily::Name(name.into()))
+}
 
 fn bold_font(size: f32) -> FontId {
     FontId::new(size, egui::FontFamily::Name(BOLD_FAMILY.into()))
@@ -288,6 +295,18 @@ pub fn install_fonts(ctx: &egui::Context) {
     // Carlito is the open build of Lato, the face Helium's details page is read in.
     fonts.font_data.insert("carlito".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("assets/Carlito-Regular.ttf")).tweak(egui::FontTweak { scale: 1.07, ..Default::default() })));
     fonts.font_data.insert("carlito-bold".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("assets/Carlito-Bold.ttf")).tweak(egui::FontTweak { scale: 1.07, ..Default::default() })));
+    // Selawik is the open twin of Segoe UI, the face the Playnite overlay is read in.
+    let base = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+    for (name, bytes) in [
+        (SEG, &include_bytes!("assets/Selawik-Regular.ttf")[..]),
+        (SEG_SEMI, &include_bytes!("assets/Selawik-Semibold.ttf")[..]),
+        (SEG_BOLD, &include_bytes!("assets/Selawik-Bold.ttf")[..]),
+    ] {
+        fonts.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_static(bytes)));
+        let mut list = vec![name.to_string(), "carlito".to_string()];
+        list.extend(base.iter().cloned());
+        fonts.families.insert(egui::FontFamily::Name(name.into()), list);
+    }
     let mut fallback = Vec::new();
     if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
         fallback = list.clone();
@@ -6960,7 +6979,6 @@ if key_row(ui, "Menu", "Home", &mut k.rs_menu, true) { dirty = true; }
                     dirty = true;
                 }
                 toggle_row(ui, &mut o.suspend_button, "Suspend button");
-                toggle_row(ui, &mut o.morpheus_button, "Show Morpheus button");
                 toggle_row(ui, &mut o.discord_button, "Discord button");
                 toggle_row(ui, &mut o.browser_button, "Web browser button");
                 toggle_row(ui, &mut o.screenshots_button, "Screenshot folder button (Pictures/Screenshots)");

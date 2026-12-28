@@ -153,8 +153,6 @@ pub struct OverlaySettings {
     pub sound_panel: bool,
     /// Battery beside the clock.
     pub battery: bool,
-    /// "Show Morpheus" shortcut.
-    pub morpheus_button: bool,
     /// Discord shortcut.
     pub discord_button: bool,
     /// Web browser shortcut.
@@ -167,7 +165,7 @@ pub struct OverlaySettings {
 
 impl Default for OverlaySettings {
     fn default() -> Self {
-        Self { look: OverlayLook::Oled, step_aside: StepAside::Auto, game_backdrop: true, backdrop_blur: 30, backdrop_size: 100, backdrop_layout: BackdropLayout::Auto, darkness: 80, restore_game: true, pad_prompts: true, extension_controls: false, prompt_style: PromptStyle::Auto, stats_button: true, friends_button: true, achievement_card: true, trainer_button: true, suspend_button: true, fps_panel: true, sound_panel: true, battery: true, morpheus_button: true, discord_button: false, browser_button: false, screenshots_button: false, achievement_style: AchStyle::Console }
+        Self { look: OverlayLook::Oled, step_aside: StepAside::Auto, game_backdrop: true, backdrop_blur: 30, backdrop_size: 100, backdrop_layout: BackdropLayout::Auto, darkness: 80, restore_game: true, pad_prompts: true, extension_controls: false, prompt_style: PromptStyle::Auto, stats_button: true, friends_button: true, achievement_card: true, trainer_button: true, suspend_button: true, fps_panel: true, sound_panel: true, battery: true, discord_button: false, browser_button: false, screenshots_button: false, achievement_style: AchStyle::Console }
     }
 }
 

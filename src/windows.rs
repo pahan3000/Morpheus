@@ -131,7 +131,7 @@ fn kwin_run(js: &str) -> Result<(), String> {
     result
 }
 
-/// Set when the overlay closes because "Show Morpheus" was pressed: Morpheus keeps the focus then.
+/// Set when the overlay closes to show another window (friends list, browser, ...): the game does not get the focus back.
 pub static KEEP_FOCUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 const GUARD: &str = "morpheus-overlay-guard";
@@ -430,7 +430,7 @@ pub fn cleanup_stale_guard() {
 const ASIDE_KEY: &str = "morpheus-overlay";
 
 /// The overlay closed. Stepped aside: bring the game back (when `restore`). Otherwise drop the guard and give
-/// the game its focus back. Either way nothing is touched when "Show Morpheus" was pressed (Morpheus keeps the focus).
+/// the game its focus back. Either way nothing is touched when another window was asked for.
 pub fn end_overlay(pids: &[u32], aside: bool, restore: bool) {
     OVERLAY_UP.store(false, Ordering::Relaxed);
     let keep = KEEP_FOCUS.swap(false, Ordering::Relaxed);
@@ -461,7 +461,7 @@ pub fn end_overlay(pids: &[u32], aside: bool, restore: bool) {
                 crate::advanced::overlay_log(&format!("giving the focus back failed: {e}"));
             }
         } else {
-            crate::advanced::overlay_log("focus left alone (Show Morpheus, Alt+Tab, friends list or the game ended)");
+            crate::advanced::overlay_log("focus left alone (other window, Alt+Tab, friends list or the game ended)");
         }
         // The panel comes back only once the game covers it again, so it doesn't flash up: the overlay's empty
         // window is still there for a moment (see `blank_overlay`). Switching away shows it at once.

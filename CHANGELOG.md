@@ -1,5 +1,7 @@
 # Changelog
 
+- **Overlay looks more like the Playnite one.** Segoe-style font, thin card borders, new playtime bar and spacing; volume sits under the
+  FPS card. The "Show Morpheus" button and the text under SYNC MODE are removed.
 - **Taskbar no longer stays invisible after Suspend** (KDE). Suspending now restores the Plasma panel itself instead of
   waiting for the overlay to finish closing, and so does quitting Morpheus.
 - **In-game menu saves stick.** Values saved in the OptiScaler / HelixSR menu (upscaler, DLSS and spoofing included) are no longer
