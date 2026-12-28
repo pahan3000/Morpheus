@@ -3200,6 +3200,9 @@ impl App {
             self.updates_checking = true;
             crate::updates::start_check();
         }
+        if due && self.settings.data.check_updates {
+            crate::selfupdate::check(ctx, true);
+        }
         if due {
             self.updates_next = Instant::now() + Duration::from_secs(6 * 60 * 60);
         }
@@ -6603,6 +6606,8 @@ if key_row(ui, "Menu", "Home", &mut k.rs_menu, true) { dirty = true; }
                 });
                                     }
                                     SetPage::Updates => {
+                crate::selfupdate::ui(ui);
+                ui.separator();
                 let mut on = self.settings.data.check_updates;
                 if toggle_row(ui, &mut on, "Check for updates automatically").changed() {
                     self.settings.data.check_updates = on;

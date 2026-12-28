@@ -1,0 +1,24 @@
+# Publishes a release when the RELEASE file changes on main. The file holds the version, e.g. 1.0.1
+name: Release
+on:
+  push:
+    branches: [main]
+    paths: [RELEASE]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(tr -d '[:space:]' < RELEASE)"
+          [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "RELEASE must look like 1.0.1, found: $tag"; exit 1; }
+          if gh release view "$tag" >/dev/null 2>&1; then echo "Release $tag already exists."; exit 0; fi
+          git rev-parse HEAD > .release_commit
+          git archive --format=tar.gz --prefix=Morpheus/ --add-file=.release_commit -o Morpheus-linux.tar.gz HEAD
+          gh release create "$tag" Morpheus-linux.tar.gz --target "$GITHUB_SHA" --title "Morpheus $tag" --generate-notes

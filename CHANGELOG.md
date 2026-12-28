@@ -104,6 +104,14 @@ A small game launcher for Linux (Rust + egui). First version:
     `localconfig.vdf.morpheus-backup` before the first change.
   - Saved in `~/.config/morpheus/launch_options.json`; what Morpheus wrote in `steam_applied.json`.
 
+## Automatic releases
+
+- Changing the RELEASE file on main publishes a release with Morpheus-linux.tar.gz.
+
+## Morpheus updates
+
+- Settings → Updates can check for a newer Morpheus release and update to it.
+
 ## Faster rebuilds
 
 - The release build keeps its earlier work (incremental, no LTO), so small changes build faster.

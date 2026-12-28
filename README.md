@@ -53,6 +53,7 @@ Click any picture to see it full size.
 - OptiScaler (Stable or Nightly), HelixSR, DittoSR, HLX FSR 4 and Helix DLSS, with `OptiScaler.ini` options.
 - Tweaks: GameMode, Proton, Mesa and controller variables, larger shader cache, kernel mitigations switch.
 - AVX2 bypass: AVX2/BMI/FMA translation for older CPUs, with [RuntimeCompatJIT](https://github.com/Sekhems/RuntimeCompatJIT) (RCJIT) by Sekhems.
+- GPU booster switch (Settings → Maintenance): remove CachyOS's GPU Boosters if a game is slow until you Alt+Tab.
 - Mod loader DLLs and `WINEDLLOVERRIDES`.
 - GOverlay integration. Morpheus installs and updates OptiScaler, ReShade and GE-Proton itself.
 
@@ -80,7 +81,13 @@ Paste this into a terminal:
 
     curl -L https://github.com/pahan3000/Morpheus/releases/latest/download/Morpheus-linux.tar.gz | tar -xz && bash Morpheus/install.sh
 
-This installs missing packages (asks for your password), builds Morpheus into `~/.local/bin` and adds a menu entry. Run the same command to update. The first build takes a few minutes. Rust 1.88+ is installed with rustup if needed.
+This installs missing packages (asks for your password), builds Morpheus into `~/.local/bin` and adds a menu entry. The first build takes a few minutes. Rust 1.88+ is installed with rustup if needed.
+
+### Updates
+
+In Morpheus, open **Settings → Updates** and click **Check for a new version**, then **Update Morpheus**. Only versions published on the [Releases page](https://github.com/pahan3000/Morpheus/releases) count. The update builds in a terminal; when it says Done, close Morpheus and open it again. With automatic update checks on, a notification tells you about a new release.
+
+You can also run the install command above again.
 
 | Distribution | Packages |
 |---|---|

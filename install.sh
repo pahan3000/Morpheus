@@ -142,6 +142,16 @@ fi
 echo "Building…"; cargo build --release || pause_and_exit 1
 mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications"
 install -Dm755 "$CARGO_TARGET_DIR/release/morpheus" "$bin"
+# Remember what was built, for Settings > Updates
+mkdir -p "$HOME/.local/share/morpheus"
+if [[ -e "$here/.git" ]] && commit="$(git -C "$here" rev-parse HEAD 2>/dev/null)"; then
+  echo "$commit" > "$HOME/.local/share/morpheus/installed_commit"
+  echo "$here" > "$HOME/.local/share/morpheus/source_repo"
+elif [[ -f "$here/.release_commit" ]]; then
+  cp "$here/.release_commit" "$HOME/.local/share/morpheus/installed_commit"
+else
+  rm -f "$HOME/.local/share/morpheus/installed_commit"
+fi
 [[ -f morpheus.desktop ]] && install -Dm644 morpheus.desktop "$HOME/.local/share/applications/morpheus.desktop"
 # The menu entry points at the icon file itself (no theme lookup), so a stale cache or another theme's "morpheus" icon can't win
 [[ -f "$HOME/.local/share/applications/morpheus.desktop" ]] && sed -i "s|^Icon=.*|Icon=$HOME/.local/share/icons/hicolor/256x256/apps/morpheus.png|" "$HOME/.local/share/applications/morpheus.desktop"
