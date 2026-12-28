@@ -44,6 +44,10 @@ pub struct OptiIni {
     /// wrapper (see `hlx.rs`, `dittosr.rs`).
     #[serde(default, skip_serializing_if = "is_none")]
     pub hlx_fsr4: Option<String>,
+    /// Set at launch for DittoSR on the HelixSR type: its DLL is swapped in as OptiScaler's FidelityFX upscaler
+    /// (HelixSR Scaler has no custom upscalers), so the ini selects FSR instead of `DittoSR`.
+    #[serde(skip)]
+    pub ditto_swap: bool,
     /// `[Sharpness]` OverrideSharpness=true + Sharpness (0.0 - 1.0).
     #[serde(default, skip_serializing_if = "is_none")]
     pub sharpness: Option<f64>,
@@ -182,10 +186,11 @@ pub const HLX_FSR4: Choices = &[
     // Off, even when the global options have an add-on set ("Default" would inherit it).
     ("None", "none"),
 ];
-/// The add-ons offered with the HelixSR type (DittoSR there stops games from booting).
+/// The add-ons offered with the HelixSR type.
 pub const HLX_FSR4_HELIXSR: Choices = &[
     ("HLX FSR 4", crate::hlx::STANDARD),
     ("HLX FSR 4 Full", crate::hlx::FULL),
+    ("DittoSR", crate::dittosr::MODE),
     ("None", "none"),
 ];
 pub const OPTI_CHANNEL: Choices = &[("Stable", "stable"), ("Nightly (bleeding edge)", "nightly")];
@@ -439,7 +444,14 @@ pub fn edits(o: &OptiIni, text: &str) -> Vec<Edit> {
         v.push(e("Upscalers", "Dx12Upscaler", d12));
         v.push(e("Upscalers", "VulkanUpscaler", vk));
     }
-    if crate::dittosr::wants(&o.hlx_fsr4) {
+    if o.ditto_swap && crate::dittosr::wants(&o.hlx_fsr4) {
+        // HelixSR type: DittoSR sits where OptiScaler's FSR DLL was, so FSR is what gets selected.
+        let ffx = uses_ffx_names(text);
+        v.retain(|x| x.section != "Upscalers");
+        v.push(e("Upscalers", "Dx11Upscaler", if ffx { "ffx_12" } else { "fsr31_12" }));
+        v.push(e("Upscalers", "Dx12Upscaler", if ffx { "ffx" } else { "fsr31" }));
+        v.push(e("Upscalers", "VulkanUpscaler", if ffx { "ffx_12" } else { "fsr31_12" }));
+    } else if crate::dittosr::wants(&o.hlx_fsr4) {
         // DittoSR: an OptiScaler v10 custom upscaler, selected by its folder's name on every API. It replaces a
         // generic upscaler choice. OptiScaler's own sharpness override below drives its sharpness.
         v.retain(|x| x.section != "Upscalers");
@@ -1181,6 +1193,17 @@ mod tests {
         for k in ["Dx11Upscaler", "Dx12Upscaler", "VulkanUpscaler"] {
             assert_eq!(get(&off, "Upscalers", k).as_deref(), Some("auto"), "{k}");
         }
+    }
+
+    #[test]
+    fn dittosr_on_helixsr_selects_fsr_not_the_custom_upscaler() {
+        let o = OptiIni { hlx_fsr4: Some("dittosr".into()), ditto_swap: true, upscaler: Some("dlss".into()), ..Default::default() };
+        let out = std::path::PathBuf::from(tempfile::tempdir().unwrap().keep()).join("o.tsv");
+        write_overrides_to(&o, None, Some(INI), OverrideFiles { hlx: Some(Path::new("/x/amd_fidelityfx_dx12.dll")), ..Default::default() }, &Default::default(), &out);
+        let t = std::fs::read_to_string(&out).unwrap();
+        assert!(t.contains("hlx\t/x/amd_fidelityfx_dx12.dll\n"), "{t}");
+        assert!(t.contains("set\tUpscalers\tDx12Upscaler\t"), "{t}");
+        assert!(!t.contains("DittoSR") && !t.contains("Int8"), "{t}");
     }
 
     #[test]

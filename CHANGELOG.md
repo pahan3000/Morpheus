@@ -1,5 +1,7 @@
 # Changelog
 
+- **DittoSR with HelixSR.** Upscaler add-on **DittoSR** can now be picked with the HelixSR type. It is swapped in as the FSR
+  upscaler (the old way stopped games from booting there).
 - **Overlay looks more like the Playnite one.** Segoe-style font, thin card borders, new playtime bar and spacing; volume sits under the
   FPS card. The "Show Morpheus" button and the text under SYNC MODE are removed.
 - **Taskbar no longer stays invisible after Suspend** (KDE). Suspending now restores the Plasma panel itself instead of

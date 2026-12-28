@@ -242,6 +242,11 @@ pub fn restore(game_dir: &Path, roots: &[PathBuf]) -> Vec<String> {
             continue;
         }
         done.push(dst.strip_prefix(game_dir).unwrap_or(&dst).to_string_lossy().into_owned());
+        // DittoSR's settings, when its DLL was the one swapped in (an edited file stays)
+        let ditto = dir.join(crate::dittosr::SETTINGS);
+        if std::fs::read(&ditto).is_ok_and(|b| crate::dittosr::is_shipped_ini(&b, &crate::dittosr::roots())) {
+            let _ = std::fs::remove_file(&ditto);
+        }
         let ini = dir.join(SETTINGS);
         if let Ok(mine) = std::fs::read(&ini) {
             if shipped.iter().any(|s| std::fs::read(s).is_ok_and(|b| b == mine)) {

@@ -119,6 +119,11 @@ pub fn settings_for(dll: &Path) -> Option<PathBuf> {
     [d.join(SETTINGS), d.parent()?.join(SETTINGS)].into_iter().find(|p| p.is_file())
 }
 
+/// True when `ini` is a `dittosr.ini` as DittoSR ships it (nobody edited it).
+pub fn is_shipped_ini(ini: &[u8], roots: &[PathBuf]) -> bool {
+    ini == BUNDLED_INI || find_in(roots).and_then(|d| settings_for(&d)).and_then(|p| std::fs::read(p).ok()).is_some_and(|b| b == ini)
+}
+
 /// Takes DittoSR out of a game folder again: deletes `custom/DittoSR/ffx/amd_fidelityfx_dx12.dll` and a
 /// `dittosr.ini` beside it that is still one DittoSR ships (a file you edited stays), then the folders that are
 /// left empty. Returns what was removed, relative to `game_dir`.

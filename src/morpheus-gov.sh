@@ -230,6 +230,10 @@ hlx_swap() {
   if cp -f "$src" "$dst" 2>/dev/null; then
     ss="$(dirname "$src")/hlx_fsr4.ini"
     [ -f "$ss" ] && [ ! -e "$d/hlx_fsr4.ini" ] && cp "$ss" "$d/hlx_fsr4.ini" 2>/dev/null
+    # DittoSR swapped in (HelixSR type): its settings go along
+    for ss in "$(dirname "$src")/dittosr.ini" "$(dirname "$src")/../dittosr.ini"; do
+      [ -f "$ss" ] && [ ! -e "$d/dittosr.ini" ] && cp "$ss" "$d/dittosr.ini" 2>/dev/null
+    done
     log "hlx-fsr4: $src -> $dst"
   else
     log "hlx-fsr4: could not copy $src to $dst"

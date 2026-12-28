@@ -648,10 +648,11 @@ pub fn prepare(g: &Game, t: &GameToggles, _mh_conf: Option<&Path>) -> Prepared {
     // game's own ini is edited, so it is safe to run for every game in a row.
     let mut opti = if want_up.is_some() { t.opti.clone() } else { Default::default() };
     // HLX FSR 4 / Helix DLSS / DittoSR are OptiScaler add-ons (Stable or Nightly build): with another upscaler type
-    // they are ignored. DittoSR on the HelixSR type stopped games from booting, so a saved choice is dropped too
-    // (the cleanup below then takes its DLL and ini keys out of the game).
+    // they are ignored. HelixSR takes HLX FSR 4 and DittoSR, both as a swapped-in FidelityFX DLL (its OptiScaler has
+    // no custom upscalers: selecting one there stopped games from booting).
     let helix_fsr4 = t.upscaler == Upscaler::HelixSr && crate::hlx::fsr_mode(&opti.hlx_fsr4).is_some();
-    if t.upscaler != Upscaler::Optiscaler && !helix_fsr4 {
+    opti.ditto_swap = t.upscaler == Upscaler::HelixSr && crate::dittosr::wants(&opti.hlx_fsr4);
+    if t.upscaler != Upscaler::Optiscaler && !helix_fsr4 && !opti.ditto_swap {
         opti.hlx_fsr4 = None;
     }
     default_upscaler(t.upscaler, &mut opti);
@@ -668,7 +669,7 @@ pub fn prepare(g: &Game, t: &GameToggles, _mh_conf: Option<&Path>) -> Prepared {
         }
     }
     // HLX FSR 4 switched off (or no HelixSR files to swap in): put the game's own FidelityFX DLL back.
-    if hlx_src.is_none() {
+    if hlx_src.is_none() && !opti.ditto_swap {
         if let Some(dir) = g.install_dir {
             if crate::hlx::is_marked(&game_id(g)) {
                 let back = crate::hlx::restore(dir, &hlx_roots);
@@ -734,6 +735,15 @@ pub fn prepare(g: &Game, t: &GameToggles, _mh_conf: Option<&Path>) -> Prepared {
             }
         }
     }
+    // HelixSR type: DittoSR's DLL goes the way of HLX FSR 4's (over OptiScaler's FidelityFX upscaler DLL).
+    let swap_src = if opti.ditto_swap { ditto_src.clone() } else { None };
+    if swap_src.is_some() {
+        crate::hlx::mark(&game_id(g), true);
+        // a custom/DittoSR folder left from the OptiScaler type
+        if let Some(dir) = g.install_dir {
+            crate::dittosr::restore(dir, &crate::dittosr::roots());
+        }
+    }
     // Ini keys of a missing HLX / Helix / DittoSR build must not be written: the stock DLL would then run with
     // INT8 forced (or OptiScaler would be left on a DLSS library or a custom upscaler that is not there).
     if hlx_src.is_none() && dlss_src.is_none() && ditto_src.is_none() {
@@ -753,7 +763,8 @@ pub fn prepare(g: &Game, t: &GameToggles, _mh_conf: Option<&Path>) -> Prepared {
     if patcher_on && patcher_src.is_none() {
         out.warnings.push("OptiPatcher.asi not found: install OptiPatcher in GOverlay, or put the file in ~/.local/share/morpheus/".into());
     }
-    let files = crate::optiini::OverrideFiles { hlx: hlx_src.as_deref(), helix_dlss: dlss_src.as_deref(), dittosr: ditto_src.as_deref(), optipatcher: patcher_src.as_deref() };
+    let custom_src = if opti.ditto_swap { None } else { ditto_src.as_deref() };
+    let files = crate::optiini::OverrideFiles { hlx: swap_src.as_deref().or(hlx_src.as_deref()), helix_dlss: dlss_src.as_deref(), dittosr: custom_src, optipatcher: patcher_src.as_deref() };
     crate::optiini::write_overrides(&opti, g.install_dir, g.steam_appid, seed.as_deref(), files);
     let Some(base) = base_dir() else {
         if wants {
