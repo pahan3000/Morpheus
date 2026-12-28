@@ -20,6 +20,8 @@ pub(super) enum Row {
     Find,
     Import,
     Remove,
+    CheatEngine,
+    Table(crate::cheattable::Item, bool),
     AllOff,
     Cheat(cheats::Cheat, bool, Option<f64>),
 }
@@ -33,6 +35,11 @@ impl Row {
             Row::Find => "Find on FLiNG".into(),
             Row::Import => "Import a file (in Morpheus)…".into(),
             Row::Remove => if armed { "Press again to remove" } else { "Remove trainer" }.into(),
+            Row::CheatEngine => "Start Cheat Engine".into(),
+            Row::Table(i, on) => {
+                let pad = "    ".repeat(i.depth);
+                if i.group { format!("{pad}{}", i.name) } else { format!("{pad}{}  {}", if *on { "●" } else { "○" }, i.name) }
+            }
             Row::AllOff => "Trainer shows all off".into(),
             Row::Cheat(c, on, v) => {
                 let dot = if *on { "●" } else { "○" };
@@ -46,7 +53,7 @@ impl Row {
 }
 
 /// The status line and the rows, rebuilt each frame so a finished download shows at once.
-pub(super) fn rows(key: &str, title: &str) -> (String, Vec<Row>) {
+pub(super) fn rows(key: &str, title: &str, cheat_engine: bool) -> (String, Vec<Row>) {
     let info = crate::trainer::get(key);
     let busy = crate::trainer::downloading(key);
     let status = match &info {
@@ -64,6 +71,12 @@ pub(super) fn rows(key: &str, title: &str) -> (String, Vec<Row>) {
             r.push(Row::Remove);
         }
     }
+    if cheat_engine {
+        r.push(Row::CheatEngine);
+    }
+    let items = crate::cheattable::list(key);
+    let states = crate::cheattable::states(key, &items);
+    r.extend(items.into_iter().zip(states).map(|(i, on)| Row::Table(i, on)));
     let list = cheats::list(key, title);
     if !list.is_empty() {
         let saved = cheats::load(key);
@@ -125,7 +138,7 @@ impl App {
     /// A controller press while the panel is open. Returns true when the overlay should close.
     pub(super) fn trainer_pad(&mut self, ev: PadEvent, key: &str, title: &str, actions: &mut Vec<Action>) -> bool {
         let Some(mut p) = self.ov_trainer else { return false };
-        let (_, rows) = rows(key, title);
+        let (_, rows) = rows(key, title, !self.settings.data.cheat_engine.is_empty());
         p.sel = p.sel.min(rows.len().saturating_sub(1));
         match ev {
             PadEvent::Dir(Dir::Up) => (p.sel, p.armed, p.scroll) = (p.sel.saturating_sub(1), false, true),
@@ -162,7 +175,7 @@ impl App {
             return false;
         }
         let Some(mut p) = self.ov_trainer else { return false };
-        let (_, rows) = rows(key, title);
+        let (_, rows) = rows(key, title, !self.settings.data.cheat_engine.is_empty());
         let Some(row) = rows.get(i) else { return false };
         let armed = p.armed;
         (p.sel, p.armed) = (i, false);
@@ -171,6 +184,7 @@ impl App {
         match row {
             // these open a window of their own
             Row::Start => (op(TrainerOp::Start), leave = true).1,
+            Row::CheatEngine => (op(TrainerOp::CeStart), leave = true).1,
             Row::Find => (op(TrainerOp::Find), leave = true).1,
             // Morpheus's trainer window: a file picker would open underneath the overlay
             Row::Import => {
@@ -184,6 +198,11 @@ impl App {
             Row::Auto(on) => {
                 let delay = crate::trainer::get(key).map_or(crate::trainer::DEFAULT_DELAY, |t| t.delay_s);
                 crate::trainer::set_auto(key, !on, delay);
+            }
+            Row::Table(item, on) => {
+                if !item.group {
+                    crate::cheattable::set(key, item, !on);
+                }
             }
             Row::AllOff => cheats::forget_sent(key),
             Row::Cheat(c, on, _) => {

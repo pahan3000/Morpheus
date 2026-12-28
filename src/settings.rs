@@ -935,6 +935,9 @@ pub struct SettingsData {
     /// Turn Num Lock back on whenever it is off (trainer hotkeys use the numpad).
     #[serde(default = "default_true")]
     pub keep_numlock: bool,
+    /// Cheat Engine's program (cheatengine-x86_64.exe), empty until chosen.
+    #[serde(default)]
+    pub cheat_engine: String,
     /// Keys the overlay's Record / Replay / Stream buttons press (your recorder's own shortcuts). Empty hides the button.
     #[serde(default)]
     pub record_keys: String,
@@ -1161,6 +1164,7 @@ impl Default for SettingsData {
             hltb: Default::default(),
             links: Default::default(),
             keep_numlock: true,
+            cheat_engine: String::new(),
             record_keys: String::new(),
             replay_keys: String::new(),
             stream_keys: String::new(),

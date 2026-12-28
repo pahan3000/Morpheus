@@ -1,0 +1,3 @@
+# Faster builds: light optimisation for Morpheus itself; libraries stay fully optimised.
+[profile.release.package.morpheus]
+opt-level = 1

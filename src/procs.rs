@@ -188,7 +188,7 @@ fn alive(pid: u32) -> bool {
 /// True while the game itself runs: a process of the game (not its trainer) whose command line names `needle`
 /// (lower case; the game's folder or program name). Wine's own helpers (wineserver, services.exe, ...) stay up as
 /// long as the trainer does, so "any process of the game" cannot tell that the game has quit.
-pub fn game_alive(key: &str, needle: &str, trainer_exe: &str) -> bool {
+pub fn game_alive(key: &str, needle: &str, tools: &[String]) -> bool {
     let needle = needle.trim().to_ascii_lowercase();
     if needle.is_empty() {
         return true; // nothing to tell it by: never claim it has quit
@@ -196,7 +196,7 @@ pub fn game_alive(key: &str, needle: &str, trainer_exe: &str) -> bool {
     game_pids(key).into_iter().any(|p| {
         let Ok(c) = fs::read(format!("/proc/{p}/cmdline")) else { return false };
         let text = String::from_utf8_lossy(&c).to_ascii_lowercase().replace('\0', " ").replace('\\', "/");
-        text.contains(&needle) && !cmdline_runs(&c, trainer_exe)
+        text.contains(&needle) && !tools.iter().any(|t| cmdline_runs(&c, t))
     })
 }
 

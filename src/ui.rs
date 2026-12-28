@@ -660,6 +660,13 @@ enum TrainerOp {
     Import,
     OpenFolder,
     Remove,
+    /// Cheat Engine: start it in the game's prefix, choose its program, add or drop the game's table.
+    CeStart,
+    CePick,
+    CeTable,
+    CeRemoveTable,
+    /// Opens the table site's search and takes the table that is downloaded next.
+    CeFind,
 }
 
 /// Which keyboard hotkey is waiting for a key press in Settings.
@@ -915,6 +922,8 @@ pub struct App {
     ach_focused: bool,
     /// The controller (not the mouse) was used last while the in-game overlay is open: hides its pointer.
     ov_pad: bool,
+    /// The output device the controller is on, below the volume bar.
+    ov_dev: Option<usize>,
     ov_focus: ovwin::OvFocus,
     /// The controller / keyboard highlight is drawn: only after a direction or A was pressed.
     ov_lit: bool,
@@ -1288,6 +1297,7 @@ impl App {
             ach_events: Vec::new(),
             ach_focused: false,
             ov_pad: false,
+            ov_dev: None,
             ov_focus: ovwin::OvFocus::default(),
             ov_lit: false,
             ov_ach: None,
@@ -1616,6 +1626,53 @@ impl App {
                     Err(e) => self.say(format!("Trainer: {e}")),
                 }
             }
+            TrainerOp::CeStart => {
+                let exe = std::path::PathBuf::from(&self.settings.data.cheat_engine);
+                let name = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if !procs::trainer_pids(key, &name).is_empty() {
+                    self.say("Cheat Engine is already running");
+                    return;
+                }
+                let table = Some(crate::trainercheats::table_path(key)).filter(|t| t.is_file());
+                let game = self.procs.get(key).map(|v| windows_game_process(v.iter().map(|p| p.pid))).unwrap_or_default();
+                if let Err(e) = crate::cheattable::install_helper(key, &exe, &game) {
+                    self.say(format!("Cheat Engine: couldn't add Morpheus's script ({e}); only hotkeys will work from here"));
+                }
+                let proton = self.trainer_proton(&entry);
+                match launch::launch_cheat_engine(&entry, &exe, table.as_deref(), &proton) {
+                    Ok(m) => self.say(m),
+                    Err(e) => self.say(format!("Cheat Engine: {e}")),
+                }
+            }
+            TrainerOp::CePick => {
+                if let Some(path) = pick_path_at(false, "Pick cheatengine-x86_64.exe", dirs::home_dir().as_deref()) {
+                    self.settings.data.cheat_engine = path;
+                    if let Err(e) = self.settings.save() {
+                        self.say(format!("Could not save settings: {e}"));
+                    }
+                }
+            }
+            TrainerOp::CeTable => {
+                let start = dirs::download_dir().or_else(dirs::home_dir);
+                let Some(path) = pick_path_at(false, "Pick the game's cheat table (.CT)", start.as_deref()) else { return };
+                let to = crate::trainercheats::table_path(key);
+                let _ = to.parent().map(std::fs::create_dir_all);
+                crate::cheattable::forget(key);
+                match std::fs::copy(&path, &to) {
+                    Ok(_) => self.say("Cheat table added"),
+                    Err(e) => self.say(format!("Cheat table: {e}")),
+                }
+            }
+            TrainerOp::CeFind => {
+                crate::cheattable::watch_downloads(key, entry.name());
+                let _ = std::process::Command::new("xdg-open").arg(crate::cheattable::search_url(entry.name())).spawn();
+                self.say("Download the table in your browser: a new .CT in Downloads is added to this game (for 10 minutes)");
+            }
+            TrainerOp::CeRemoveTable => {
+                crate::cheattable::forget(key);
+                let _ = std::fs::remove_file(crate::trainercheats::table_path(key));
+                self.say("Cheat table removed");
+            }
             TrainerOp::OpenFolder => open_in_dolphin(&crate::trainer::dir_for(key)),
             TrainerOp::Remove => {
                 crate::trainer::remove(key);
@@ -1829,6 +1886,12 @@ impl App {
             Default::default()
         };
         crate::playtime::tick(&live, &frozen, self.settings.data.playtime_min_minutes);
+        if !self.overlay_open && self.settings.data.overlay.trainer_button {
+            if let Some((key, name, RunState::Running)) = self.running_game() {
+                let pids: Vec<u32> = self.procs.get(&key).map(|v| v.iter().map(|p| p.pid).collect()).unwrap_or_default();
+                crate::trainercheats::auto_apply(&key, &name, &pids);
+            }
+        }
         // A started game gets the focus (otherwise it can stay behind Morpheus and run badly until Alt+Tab).
         let running_now: Vec<String> = self
             .procs
@@ -1854,9 +1917,10 @@ impl App {
     fn close_trainers_of_quit_games(&mut self, live: &std::collections::HashSet<String>) {
         self.trainer_watch.retain(|k, _| live.contains(k));
         for key in live {
-            let Some(t) = crate::trainer::get(key) else { continue };
-            let name = t.label();
-            if procs::trainer_pids(key, &name).is_empty() {
+            let trainer = crate::trainer::get(key).map(|t| t.label());
+            let ce = std::path::Path::new(&self.settings.data.cheat_engine).file_name().map(|n| n.to_string_lossy().into_owned());
+            let names: Vec<String> = [trainer, ce].into_iter().flatten().filter(|n| !procs::trainer_pids(key, n).is_empty()).collect();
+            if names.is_empty() {
                 self.trainer_watch.remove(key);
                 continue;
             }
@@ -1872,17 +1936,19 @@ impl App {
             if needle.is_empty() {
                 continue;
             }
-            if procs::game_alive(key, &needle, &name) {
+            if procs::game_alive(key, &needle, &names) {
                 self.trainer_watch.insert(key.clone(), 0);
             } else if let Some(n) = self.trainer_watch.get_mut(key) {
                 *n += 1;
                 if *n >= 2 {
                     self.trainer_watch.remove(key);
-                    let (k, nm) = (key.clone(), name.clone());
+                    let (k, all) = (key.clone(), names.clone());
                     std::thread::spawn(move || {
-                        procs::stop_trainer(&k, &nm);
+                        for n in all {
+                            procs::stop_trainer(&k, &n);
+                        }
                     });
-                    self.say(format!("{} closed: the game quit", name));
+                    self.say(format!("{} closed: the game quit", names.join(", ")));
                 }
             }
         }
@@ -8649,7 +8715,25 @@ fn hltb_hours(secs: u64) -> String {
 }
 
 /// The details page's trainer line: what the game has, and find / import / start it.
-fn trainer_section(ui: &mut egui::Ui, entry: &Entry, actions: &mut Vec<Action>) {
+/// The game's own Windows program among its processes: the biggest `.exe` that isn't part of Windows.
+fn windows_game_process(pids: impl Iterator<Item = u32>) -> String {
+    pids.filter_map(|p| {
+        let cmd = std::fs::read(format!("/proc/{p}/cmdline")).ok()?;
+        let first = String::from_utf8_lossy(cmd.split(|b| *b == 0).next()?).replace('\\', "/");
+        let low = first.to_ascii_lowercase();
+        if !low.ends_with(".exe") || low.contains("/windows/") || low.contains("cheatengine") || low.contains("trainer") {
+            return None;
+        }
+        let status = std::fs::read_to_string(format!("/proc/{p}/status")).ok()?;
+        let size: u64 = status.lines().find_map(|l| l.strip_prefix("VmRSS:"))?.split_whitespace().next()?.parse().ok()?;
+        Some((size, first.rsplit('/').next()?.to_string()))
+    })
+    .max()
+    .map(|x| x.1)
+    .unwrap_or_default()
+}
+
+fn trainer_section(ui: &mut egui::Ui, entry: &Entry, cheat_engine: &str, actions: &mut Vec<Action>) {
     let key = entry.key();
     let info = crate::trainer::get(&key);
     let busy = crate::trainer::downloading(&key);
@@ -8721,7 +8805,47 @@ fn trainer_section(ui: &mut egui::Ui, entry: &Entry, actions: &mut Vec<Action>) 
             crate::trainercheats::save(&key, &saved);
         }
     }
-    if info.is_some() {
+    ui.separator();
+    ui.label(RichText::new("Cheat Engine").strong());
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Find table").on_hover_text("Search FearLess (needs your account there). The next .CT that arrives in Downloads is added.").clicked() {
+            op = Some(TrainerOp::CeFind);
+        }
+        if cheat_engine.is_empty() {
+            if ui.button("Choose program…").on_hover_text("cheatengine-x86_64.exe from an installed or unpacked Cheat Engine folder").clicked() {
+                op = Some(TrainerOp::CePick);
+            }
+            return;
+        }
+        let table = crate::trainercheats::table_path(&key).is_file();
+        if ui.button("Start Cheat Engine").on_hover_text("Start the game first.").clicked() {
+            op = Some(TrainerOp::CeStart);
+        }
+        if ui.button(if table { "Replace cheat table…" } else { "Add cheat table…" }).clicked() {
+            op = Some(TrainerOp::CeTable);
+        }
+        if table && ui.button("Remove table").clicked() {
+            op = Some(TrainerOp::CeRemoveTable);
+        }
+        if ui.button("Change program…").clicked() {
+            op = Some(TrainerOp::CePick);
+        }
+    });
+    let items = crate::cheattable::list(&key);
+    if !items.is_empty() {
+        let states = crate::cheattable::states(&key, &items);
+        for (item, mut on) in items.iter().zip(states) {
+            let name = format!("{}{}", "    ".repeat(item.depth), item.name);
+            if item.group {
+                ui.label(RichText::new(name).strong());
+            } else if toggle_row(ui, &mut on, name).changed() {
+                crate::cheattable::set(&key, item, on);
+            }
+        }
+        // keeps the switches in step with Cheat Engine
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+    }
+    {
         ui.label(RichText::new("Single-player only. Online games may ban you.").small().color(pal().text_dim));
     }
     if let Some(op) = op {
@@ -11107,7 +11231,7 @@ impl App {
             .max_width((ctx.content_rect().width() - 40.0).max(300.0))
             .resizable(true)
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 220.0).max(200.0)).show(ui, |ui| trainer_section(ui, &entry, &mut acts));
+                egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 220.0).max(200.0)).show(ui, |ui| trainer_section(ui, &entry, &self.settings.data.cheat_engine, &mut acts));
                 ui.add_space(6.0);
                 ui.label(RichText::new(format!("If it does not start, see {}", crate::launch::trainer_log_path().display())).small().color(pal().text_dim));
                 ui.add_space(8.0);

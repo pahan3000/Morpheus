@@ -93,6 +93,13 @@ fn file_for(key: &str, ext: &str) -> PathBuf {
     p.into()
 }
 
+/// The game's Cheat Engine table. Kept apart from the trainer's folder: restarting the trainer ends whatever
+/// runs from there.
+pub fn table_path(key: &str) -> PathBuf {
+    let name = crate::trainer::dir_for(key).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    crate::trainer::root().join("cheat-tables").join(format!("{name}.CT"))
+}
+
 /// A hand-written `<game>.options` wins, then the downloaded page's list; Cronos is built in.
 pub fn list(key: &str, title: &str) -> Vec<Cheat> {
     let text = [".options", ".fling"].iter().find_map(|e| std::fs::read_to_string(file_for(key, e)).ok());
@@ -137,6 +144,37 @@ static SENT: Mutex<Option<HashMap<String, (u32, HashSet<String>)>>> = Mutex::new
 pub fn forget_sent(key: &str) {
     if let Some(m) = SENT.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         m.remove(key);
+    }
+}
+
+/// A trainer that just started has everything off: once it has had time to load and the game has the keyboard,
+/// switches on what was saved. Called on every process refresh; does nothing after the first time.
+pub fn auto_apply(key: &str, title: &str, game_pids: &[u32]) {
+    static SEEN: Mutex<Option<HashMap<String, (u32, std::time::Instant)>>> = Mutex::new(None);
+    if load(key).on.is_empty() {
+        return;
+    }
+    let Some(info) = crate::trainer::get(key) else { return };
+    let name = info.exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let trainer = crate::procs::trainer_pids(key, &name);
+    let Some(pid) = trainer.iter().copied().min() else { return };
+    if SENT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(key)).is_some_and(|s| s.0 == pid) {
+        return;
+    }
+    {
+        let mut g = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = g.get_or_insert_with(HashMap::new).entry(key.into()).or_insert((pid, std::time::Instant::now()));
+        if seen.0 != pid {
+            *seen = (pid, std::time::Instant::now());
+        }
+        if seen.1.elapsed().as_secs() < 10 {
+            return;
+        }
+    }
+    // the trainer's own window counts too: it listens for its keys there
+    let front: Vec<u32> = game_pids.iter().chain(&trainer).copied().collect();
+    if crate::windows::game_in_front(&front) != Some(false) {
+        apply(key, title);
     }
 }
 

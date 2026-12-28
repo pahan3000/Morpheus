@@ -61,18 +61,18 @@ const OV_OLED: OvPal = OvPal {
     item: ovc(22, 22, 22),
     selected: ovc(44, 44, 44),
     divider: ovc(40, 40, 40),
-    card_fill: (10, 10, 10, 240),
+    card_fill: (26, 26, 26, 244),
     card_line: ovc(52, 52, 52),
     dim: ovc(150, 150, 150),
     aside_base: ovc(0, 0, 0),
     icon_bg: ovc(6, 6, 6),
-    btn_focus: ovc(92, 92, 92),
-    btn_sel: ovc(66, 66, 66),
-    btn_hover: ovc(46, 46, 46),
-    btn: ovc(32, 32, 32),
+    btn_focus: ovc(98, 98, 98),
+    btn_sel: ovc(85, 85, 85),
+    btn_hover: ovc(52, 52, 52),
+    btn: ovc(36, 36, 36),
     btn_text: ovc(214, 214, 214),
     menu_sel: ovc(58, 58, 58),
-    track: ovc(50, 50, 50),
+    track: ovc(120, 120, 120),
     muted_fill: ovc(104, 104, 104),
     vsep: ovc(60, 60, 60),
     cover_bg: ovc(4, 4, 4),
@@ -235,6 +235,7 @@ pub(super) fn nav(f: &mut OvFocus, d: Dir, menu_n: usize, presets: usize, method
 
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
+    Morpheus,
     Suspend,
     Trainer,
     Exit,
@@ -244,7 +245,6 @@ enum Item {
 enum Short {
     Stats,
     Friends,
-    Morpheus,
     Discord,
     Browser,
     Screenshots,
@@ -258,7 +258,6 @@ impl Short {
         match self {
             Short::Stats => (Some(egui::include_image!("../assets/performance.png")), "", "Show / hide the MangoHud performance overlay"),
             Short::Friends => (Some(egui::include_image!("../assets/friends.png")), "", "Steam Friends"),
-            Short::Morpheus => (None, "Morpheus", "Show Morpheus"),
             Short::Discord => (None, "Discord", "Open Discord"),
             Short::Browser => (None, "Browser", "Open the web browser"),
             Short::Screenshots => (None, "Shots", "Open the screenshot folder"),
@@ -438,6 +437,14 @@ fn step_tab(cur: usize, forward: bool, has_pinned: bool) -> usize {
 // ---------------------------------------------------------------- small painted widgets
 
 /// A flat button with a controller focus rim. Returns the click.
+/// The extension's trainer icon, a lightning bolt drawn from its path (24 x 24 units).
+fn paint_bolt(p: &egui::Painter, c: egui::Pos2, size: f32) {
+    let at = |x: f32, y: f32| c + vec2(x - 12.0, y - 12.0) * (size / 22.0);
+    for t in [[(13.0, 2.0), (4.0, 14.0), (13.0, 9.0)], [(4.0, 14.0), (11.0, 14.0), (13.0, 9.0)], [(13.0, 9.0), (11.0, 14.0), (20.0, 9.0)], [(11.0, 14.0), (10.0, 22.0), (20.0, 9.0)]] {
+        p.add(egui::Shape::convex_polygon(t.iter().map(|&(x, y)| at(x, y)).collect(), Color32::WHITE, Stroke::NONE));
+    }
+}
+
 fn ov_button(ui: &mut egui::Ui, size: egui::Vec2, text: &str, font: f32, selected: bool, focused: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let fill = if focused {
@@ -450,7 +457,7 @@ fn ov_button(ui: &mut egui::Ui, size: egui::Vec2, text: &str, font: f32, selecte
         opal().btn
     };
     let p = ui.painter();
-    p.rect_filled(rect, rect.height() * 0.24, fill);
+    p.rect_filled(rect, rect.height() * 0.17, fill);
     let col = if selected || focused { Color32::WHITE } else { opal().btn_text };
     p.text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(font), col);
     resp
@@ -925,6 +932,9 @@ impl App {
                     }
                 }
                 self.ov_trainer = None;
+                if !away {
+                    crate::cheattable::flush();
+                }
                 // The overlay's window is removed at the end of a frame: make sure a few more come.
                 // Taking the window away can leave its last picture on screen (the compositor holds on to it
                 // until something else happens). Paint it empty and click-through first, then drop it.
@@ -1017,7 +1027,7 @@ impl App {
         };
         let has_pinned = all_rows.iter().any(|r| r.pinned);
         let suspended_now = game_state == RunState::Suspended;
-        let items: Vec<Item> = [(os.suspend_button || suspended_now).then_some(Item::Suspend), os.trainer_button.then_some(Item::Trainer), Some(Item::Exit)].into_iter().flatten().collect();
+        let items: Vec<Item> = [os.morpheus_button.then_some(Item::Morpheus), (os.suspend_button || suspended_now).then_some(Item::Suspend), os.trainer_button.then_some(Item::Trainer), Some(Item::Exit)].into_iter().flatten().collect();
         let has_card = ach.is_some() && os.achievement_card;
         let menu_n = items.len() + usize::from(has_card);
 
@@ -1026,6 +1036,8 @@ impl App {
         let (mut close, mut exit_game, mut suspend) = (false, false, false);
         let mut short_click: Option<Short> = None;
         let mut open_trainer = false;
+        let mut show_morpheus = false;
+        let mut dev_click: Option<u32> = None;
         let mut trainer_click: Option<usize> = None;
         let mut new_vol: Option<f32> = None;
         let mut new_mute: Option<bool> = None;
@@ -1038,7 +1050,6 @@ impl App {
         let shorts: Vec<Short> = [
             os.stats_button.then_some(Short::Stats),
             friends_on.then_some(Short::Friends),
-            os.morpheus_button.then_some(Short::Morpheus),
             os.discord_button.then_some(Short::Discord),
             os.browser_button.then_some(Short::Browser),
             os.screenshots_button.then_some(Short::Screenshots),
@@ -1052,6 +1063,7 @@ impl App {
         // a hidden FPS panel can't take the focus
         let fps_ok = os.fps_panel;
 
+        let outputs = if vol.is_some() { crate::overlay::outputs() } else { Vec::new() };
         // ---- controller
         let step_fps = |cur: Option<f64>, forward: bool| -> Option<f64> {
             let n = presets.len() as i32;
@@ -1097,6 +1109,26 @@ impl App {
                 }
                 continue;
             }
+            // below the volume bar: up / down walk the output devices, A picks one
+            if self.ov_focus.zone != OvZone::Volume {
+                self.ov_dev = None;
+            } else if self.ov_lit {
+                match (ev, self.ov_dev) {
+                    (PadEvent::Dir(Dir::Down), d) if !outputs.is_empty() => {
+                        self.ov_dev = Some(d.map_or(0, |i| (i + 1).min(outputs.len() - 1)));
+                        continue;
+                    }
+                    (PadEvent::Dir(Dir::Up), Some(i)) => {
+                        self.ov_dev = i.checked_sub(1);
+                        continue;
+                    }
+                    (PadEvent::A, Some(i)) => {
+                        dev_click = outputs.get(i).map(|o| o.0);
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             // Nothing is highlighted when the overlay opens. The first direction / A press only shows the
             // highlight, so A never triggers a button you can't see.
             let extension = os.extension_controls;
@@ -1139,6 +1171,7 @@ impl App {
                 }
                 PadEvent::A => match self.ov_focus.zone {
                     OvZone::Menu => match items.get(self.ov_focus.menu) {
+                        Some(Item::Morpheus) => show_morpheus = true,
                         Some(Item::Suspend) => suspend = true,
                         Some(Item::Trainer) => open_trainer = true,
                         Some(Item::Exit) => exit_game = true,
@@ -1187,9 +1220,10 @@ impl App {
         }
         let browser = self.ov_ach.clone();
         let focus = self.ov_focus;
+        let dev_focus = self.ov_dev;
         let lit = self.ov_lit;
         let trainer = self.ov_trainer;
-        let trainer_rows = trainer.map(|_| super::ovtrainer::rows(&fps_key, &game_name));
+        let trainer_rows = trainer.map(|_| super::ovtrainer::rows(&fps_key, &game_name, !self.settings.data.cheat_engine.is_empty()));
         let ov_has_browser = browser.is_some() || trainer.is_some();
         let (mut tab_click, mut row_click, mut pin_click, mut close_browser, mut scroll_done) = (None::<usize>, None::<usize>, None::<usize>, false, false);
         let sony_prompts = match os.prompt_style {
@@ -1315,20 +1349,26 @@ impl App {
                             ui.painter().rect_filled(rect, 10.0 * k, opal().selected);
                         }
                         // icons share one column and are sized by their ink, not by the font size
-                        ui.painter().text(rect.left_center() + vec2(42.0 * k, 0.0), Align2::CENTER_CENTER, icon.to_string(), ico_fit(icon, menu_icon_px(icon) * k), white);
-                        ui.painter().text(rect.left_center() + vec2(84.0 * k, 0.0), Align2::LEFT_CENTER, text, FontId::proportional(28.0 * k), white);
+                        if icon == ' ' {
+                            paint_bolt(ui.painter(), rect.left_center() + vec2(38.0 * k, 0.0), 26.0 * k);
+                        } else {
+                            ui.painter().text(rect.left_center() + vec2(38.0 * k, 0.0), Align2::CENTER_CENTER, icon.to_string(), ico_fit(icon, menu_icon_px(icon) * k), white);
+                        }
+                        ui.painter().text(rect.left_center() + vec2(72.0 * k, 0.0), Align2::LEFT_CENTER, text, super::bold_font(24.0 * k), white);
                         resp.clicked()
                     };
                     let suspended = game_state == RunState::Suspended;
                     for (i, item) in items.iter().enumerate() {
                         let (icon, text) = match item {
+                            Item::Morpheus => (super::ic::GAMEPAD, "Show Morpheus"),
                             Item::Suspend if suspended => (super::ic::PLAY, "Resume"),
                             Item::Suspend => (super::ic::PAUSE, "Suspend"),
-                            Item::Trainer => (super::ic::GAMEPAD, "Trainer"),
+                            Item::Trainer => (' ', "Trainer"),
                             Item::Exit => (super::ic::CLOSE, "Exit Game"),
                         };
                         if row(ui, i, icon, text) {
                             match item {
+                                Item::Morpheus => show_morpheus = true,
                                 Item::Suspend => suspend = true,
                                 Item::Trainer => open_trainer = true,
                                 Item::Exit => exit_game = true,
@@ -1443,11 +1483,11 @@ impl App {
 
             // ---- middle: FPS limiter, then volume
             let in_fps = |row: usize, col: usize| lit && focus.zone == OvZone::Fps && focus.row == row && focus.col == col && !ov_has_browser;
-            egui::Area::new(egui::Id::new("ov_mid")).fixed_pos(at(784.0, 100.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+            egui::Area::new(egui::Id::new("ov_mid")).fixed_pos(at(785.0, 77.0)).order(egui::Order::Foreground).show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 16.0 * k;
                 if os.fps_panel {
                 card_frame(snap(20.0 * k), k).show(ui, |ui| {
-                    let w = snap(380.0 * k);
+                    let w = snap(342.0 * k);
                     ui.set_width(w);
                     ui.spacing_mut().item_spacing = vec2(8.0 * k, 8.0 * k);
                     ui.label(RichText::new("FPS LIMITER").size(12.0 * k).color(dim));
@@ -1467,7 +1507,7 @@ impl App {
                         }
                     } else {
                         let shown = ui
-                            .add(egui::Label::new(RichText::new(settings::fps_label(toggles_fps)).size(26.0 * k).strong().color(white)).selectable(false).sense(Sense::click()))
+                            .add(egui::Label::new(RichText::new(settings::fps_label(toggles_fps)).size(22.0 * k).strong().color(white)).selectable(false).sense(Sense::click()))
                             .on_hover_text("Double-click to type a value");
                         if shown.double_clicked() {
                             fps_edit = Some(toggles_fps.map(settings::format_fps).unwrap_or_default());
@@ -1476,42 +1516,44 @@ impl App {
                     ui.add_space(4.0 * k);
                     ui.label(RichText::new("FPS PRESETS").size(12.0 * k).color(dim));
                     let per_row = 4usize;
-                    let gap = ui.spacing().item_spacing.x;
-                    let bw = (w - gap * (per_row as f32 - 1.0)) / per_row as f32;
+                    let bw = snap(65.0 * k);
                     for (ri, chunk) in presets.chunks(per_row).enumerate() {
                         ui.horizontal(|ui| {
                             for (ci, &n) in chunk.iter().enumerate() {
                                 let idx = ri * per_row + ci;
                                 let on = toggles_fps.map(|v| (v - n).abs() < 1e-6).unwrap_or(false);
                                 let label = if n == 0.0 { "Unlimited".to_string() } else { settings::format_fps(n) };
-                                if ov_button(ui, vec2(bw, snap(40.0 * k)), &label, 15.0 * k, on, in_fps(0, idx)).clicked() {
+                                if ov_button(ui, vec2(bw, snap(34.0 * k)), &label, 13.0 * k, on, in_fps(0, idx)).clicked() {
                                     new_fps = Some(Some(n));
                                 }
                             }
                         });
                     }
-                    if ov_button(ui, vec2(w, snap(40.0 * k)), "Disable FPS cap", 15.0 * k, toggles_fps.is_none(), in_fps(1, 0)).clicked() {
+                    if ov_button(ui, vec2(w, snap(36.0 * k)), "Disable FPS cap", 15.0 * k, toggles_fps.is_none(), in_fps(1, 0)).clicked() {
                         new_fps = Some(None);
                     }
                     ui.add_space(4.0 * k);
-                    ui.label(RichText::new("LIMITER METHOD").size(12.0 * k).color(dim));
-                    ui.horizontal(|ui| {
-                        let gap = ui.spacing().item_spacing.x;
-                        let n = FpsMethod::PICKABLE.len() as f32;
-                        let bw = (w - gap * (n - 1.0)) / n;
-                        for (i, m) in FpsMethod::PICKABLE.iter().enumerate() {
-                            if ov_button(ui, vec2(bw, snap(40.0 * k)), m.pick_label(), 12.0 * k, method_now == *m, in_fps(2, i)).clicked() {
-                                new_method = Some(method_now.after_click(*m));
+                    ui.label(RichText::new("SYNC MODE").size(12.0 * k).color(dim));
+                    ui.label(RichText::new(method_now.label()).size(15.0 * k).color(white));
+                    for (ri, chunk) in FpsMethod::PICKABLE.chunks(3).enumerate() {
+                        ui.horizontal(|ui| {
+                            let bw = snap(105.0 * k);
+                            for (ci, m) in chunk.iter().enumerate() {
+                                if ov_button(ui, vec2(bw, snap(34.0 * k)), m.pick_label(), 13.0 * k, method_now == *m, in_fps(2, ri * 3 + ci)).clicked() {
+                                    new_method = Some(method_now.after_click(*m));
+                                }
                             }
-                        }
-                    });
+                        });
+                    }
                 });
                 }
+            });
+            egui::Area::new(egui::Id::new("ov_vol")).fixed_pos(at(785.0, 735.0)).order(egui::Order::Foreground).show(ctx, |ui| {
                 if let Some((v, muted)) = vol {
                     let on = lit && focus.zone == OvZone::Volume && !ov_has_browser;
-                    let resp = card_frame(snap(20.0 * k), k)
+                    let resp = card_frame(snap(27.0 * k), k)
                         .show(ui, |ui| {
-                            ui.set_width(snap(380.0 * k));
+                            ui.set_width(snap(328.0 * k));
                             ui.label(RichText::new("VOLUME").size(12.0 * k).color(dim));
                             ui.add_space(6.0 * k);
                             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0 * k), Sense::hover());
@@ -1522,8 +1564,7 @@ impl App {
                             if icon.clicked() {
                                 new_mute = Some(!muted);
                             }
-                            let pct_w = 78.0 * k;
-                            let bar_r = Rect::from_min_max(egui::pos2(icon_r.right() + 10.0 * k, rect.top()), egui::pos2(rect.right() - pct_w, rect.bottom()));
+                            let bar_r = Rect::from_min_max(egui::pos2(icon_r.right() + 85.0 * k, rect.top()), egui::pos2(rect.right() - 8.0 * k, rect.bottom()));
                             let drag = ui.interact(bar_r, egui::Id::new("ov_vol_bar"), Sense::click_and_drag());
                             let drag_id = egui::Id::new("ov_vol_drag_value");
                             if (drag.dragged() || drag.clicked()) && let Some(pos) = drag.interact_pointer_pos() {
@@ -1538,14 +1579,34 @@ impl App {
                                 ui.data_mut(|d| d.remove_temp::<f32>(drag_id));
                             }
                             let shown = ui.data(|d| d.get_temp::<f32>(drag_id)).unwrap_or(v);
-                            let track = Rect::from_center_size(bar_r.center(), vec2(bar_r.width(), 8.0 * k));
+                            let track = Rect::from_center_size(bar_r.center(), vec2(bar_r.width(), 3.0 * k));
                             let frac = shown.clamp(0.0, 1.0);
                             let p = ui.painter();
-                            p.rect_filled(track, 4.0, opal().track);
-                            let fill = if muted { opal().muted_fill } else { Color32::from_rgb(0xD6, 0xD9, 0xDE) };
-                            p.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * frac, track.height())), 4.0, fill);
-                            p.circle_filled(egui::pos2(track.left() + track.width() * frac, track.center().y), 9.0 * k, white);
-                            p.text(egui::pos2(rect.right(), rect.center().y), Align2::RIGHT_CENTER, format!("{:.0} %", frac * 100.0), FontId::proportional(17.0 * k), white);
+                            p.rect_filled(track, 2.0, opal().track);
+                            let fill = if muted { opal().muted_fill } else { white };
+                            p.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * frac, track.height())), 2.0, fill);
+                            p.circle_filled(egui::pos2(track.left() + track.width() * frac, track.center().y), 8.0 * k, white);
+                            p.text(egui::pos2(icon_r.right() + 3.0 * k, rect.center().y), Align2::LEFT_CENTER, format!("{:.0} %", frac * 100.0), super::bold_font(22.0 * k), white);
+                            if !outputs.is_empty() {
+                                ui.add_space(8.0 * k);
+                                ui.label(RichText::new("OUTPUT DEVICE").size(12.0 * k).color(dim));
+                                ui.spacing_mut().item_spacing.y = 2.0 * k;
+                                for (i, (id, name, def)) in outputs.iter().enumerate() {
+                                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0 * k), Sense::click());
+                                    if on && dev_focus == Some(i) {
+                                        ui.painter().rect_filled(r, 4.0 * k, opal().btn_focus);
+                                    } else if *def || resp.hovered() {
+                                        ui.painter().rect_filled(r, 4.0 * k, opal().menu_sel);
+                                    }
+                                    let mut job = egui::text::LayoutJob::simple(name.clone(), FontId::proportional(17.0 * k), white, r.width() - 20.0 * k);
+                                    job.wrap.max_rows = 1;
+                                    let g = ui.painter().layout_job(job);
+                                    ui.painter().galley(egui::pos2(r.left() + 10.0 * k, r.center().y - g.size().y / 2.0), g, white);
+                                    if resp.clicked() {
+                                        dev_click = Some(*id);
+                                    }
+                                }
+                            }
                         })
                         .response;
                     if on {
@@ -1560,7 +1621,7 @@ impl App {
                     ui.add(egui::Image::new(format!("file://{}", path.display())).fit_to_exact_size(vec2(448.0 * k, 628.0 * k)).corner_radius(12.0 * k));
                 });
             }
-            egui::Area::new(egui::Id::new("ov_playtime")).fixed_pos(at(1428.0, 784.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+            egui::Area::new(egui::Id::new("ov_playtime")).fixed_pos(at(1428.0, 776.0)).order(egui::Order::Foreground).show(ctx, |ui| {
                 card_frame(0.0, k).show(ui, |ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(snap(448.0 * k), snap(66.0 * k)), Sense::hover());
                     let p = ui.painter();
@@ -1746,11 +1807,11 @@ impl App {
 
             // ---- bottom left: performance (MangoHud) and Steam Friends, like the Playnite shortcut buttons
             if !shorts.is_empty() && !(ov_has_browser && show_prompts) {
-                egui::Area::new(egui::Id::new("ov_shortcuts")).anchor(Align2::LEFT_BOTTOM, vec2(46.0 * k, -30.0 * k)).order(egui::Order::Foreground).show(ctx, |ui| {
-                    card_frame(snap(10.0 * k), k).show(ui, |ui| {
+                egui::Area::new(egui::Id::new("ov_shortcuts")).anchor(Align2::LEFT_BOTTOM, vec2(48.0 * k, -25.0 * k)).order(egui::Order::Foreground).show(ctx, |ui| {
+                    card_frame(snap(14.0 * k), k).show(ui, |ui| {
                         ui.set_max_width(snap(440.0 * k));
                         ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = vec2(snap(8.0 * k), snap(8.0 * k));
+                            ui.spacing_mut().item_spacing = vec2(snap(16.0 * k), snap(8.0 * k));
                             let side = snap(64.0 * k);
                             for (i, short) in shorts.iter().enumerate() {
                                 let (src, label, tip) = short.look();
@@ -1848,6 +1909,14 @@ impl App {
         if open_browser && self.ov_ach.is_none() {
             self.ov_ach = Some(OvAch::opened());
         }
+        if show_morpheus {
+            self.focus_window = true;
+            crate::windows::KEEP_FOCUS.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.overlay_open = false;
+        }
+        if let Some(id) = dev_click {
+            crate::overlay::set_output(id);
+        }
         if open_trainer {
             self.ov_trainer = Some(Default::default());
         }
@@ -1868,10 +1937,6 @@ impl App {
             }
             Some(Short::Friends) => {
                 crate::ovfs::open_friends();
-                leave = true;
-            }
-            Some(Short::Morpheus) => {
-                self.focus_window = true;
                 leave = true;
             }
             Some(Short::Discord) => leave = self.open_outside("discord://"),

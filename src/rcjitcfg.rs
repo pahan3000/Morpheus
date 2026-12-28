@@ -511,7 +511,7 @@ fn options_body(ui: &mut egui::Ui, o: &mut RcjitOpts) -> bool {
         }
         if ui
             .button("Experimental")
-            .on_hover_text("Recommended plus changes still being tried. It can crash or draw wrong; go back to Recommended if it does. Now testing: a much faster index shuffle (vpermd / vpermps).")
+            .on_hover_text("Recommended plus changes still being tried. It can crash or draw wrong; go back to Recommended if it does. Now testing: a faster index shuffle, and grouped patching during loading.")
             .clicked()
         {
             *o = RcjitOpts::experimental();

@@ -182,7 +182,7 @@ fn extract_attempts(ext: &str, src: &Path, dest: &Path) -> Vec<(&'static str, Ve
     }
 }
 
-fn extract(src: &Path, dest: &Path, ext: &str) -> Result<(), String> {
+pub(crate) fn extract(src: &Path, dest: &Path, ext: &str) -> Result<(), String> {
     let mut tried = false;
     for (prog, args) in extract_attempts(ext, src, dest) {
         let Some(p) = crate::launch::find_in_path(prog) else { continue };
@@ -245,7 +245,7 @@ pub fn search_url(game: &str) -> String {
     format!("https://flingtrainer.com/?s={}", url_encode(&name))
 }
 
-fn url_encode(s: &str) -> String {
+pub(crate) fn url_encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {

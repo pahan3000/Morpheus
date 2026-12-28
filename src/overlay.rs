@@ -656,3 +656,48 @@ mod tests {
         assert_eq!(descendants(&parents, &[10, 20]).len(), 4);
     }
 }
+
+/// The audio outputs as (id, name, is default), from `wpctl status`. Read at most every two seconds.
+pub fn outputs() -> Vec<(u32, String, bool)> {
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<(u32, String, bool)>)>> = std::sync::Mutex::new(None);
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((t, v)) = c.as_ref().filter(|(t, _)| t.elapsed().as_secs() < 2) {
+        let _ = t;
+        return v.clone();
+    }
+    let out = Command::new("wpctl").arg("status").stdin(Stdio::null()).stderr(Stdio::null()).output().ok();
+    let list = out.map(|o| parse_outputs(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default();
+    *c = Some((std::time::Instant::now(), list.clone()));
+    list
+}
+
+fn parse_outputs(status: &str) -> Vec<(u32, String, bool)> {
+    status
+        .lines()
+        .skip_while(|l| *l != "Audio")
+        .skip_while(|l| !l.contains("Sinks:"))
+        .skip(1)
+        .map(|l| l.trim_start_matches([' ', '│', '├', '└', '─']))
+        .take_while(|l| !l.is_empty())
+        .filter_map(|l| {
+            let def = l.starts_with('*');
+            let (id, rest) = l.trim_start_matches(['*', ' ']).split_once(". ")?;
+            let name = rest.split(" [vol").next()?.trim();
+            Some((id.parse().ok()?, name.to_string(), def))
+        })
+        .collect()
+}
+
+/// Makes this output the default one.
+pub fn set_output(id: u32) {
+    wpctl(vec!["set-default".into(), id.to_string()]);
+}
+
+#[cfg(test)]
+mod output_tests {
+    #[test]
+    fn sinks_are_read_from_wpctl_status() {
+        let s = "Audio\n ├─ Devices:\n │      40. Card [alsa]\n │  \n ├─ Sinks:\n │  *   52. Speakers [vol: 0.40]\n │      60. HDMI Output [vol: 1.00 MUTED]\n │  \n ├─ Sources:\n";
+        assert_eq!(super::parse_outputs(s), [(52, "Speakers".to_string(), true), (60, "HDMI Output".to_string(), false)]);
+    }
+}

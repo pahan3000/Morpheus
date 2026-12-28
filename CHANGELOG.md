@@ -104,6 +104,25 @@ A small game launcher for Linux (Rust + egui). First version:
     `localconfig.vdf.morpheus-backup` before the first change.
   - Saved in `~/.config/morpheus/launch_options.json`; what Morpheus wrote in `steam_applied.json`.
 
+## Faster rebuilds
+
+- The release build keeps its earlier work (incremental, no LTO), so small changes build faster.
+
+## Experimental: grouped patching
+
+- RCJIT "Experimental" preset: code spots are patched in groups instead of one at a time.
+
+## Unreleased: Cheat Engine
+
+- "Find table" searches FearLess and adds the next table that is downloaded (also from a zip, rar or 7z).
+- The table's entries are listed in the trainer panel and settings and can be switched there (through a script Morpheus gives Cheat Engine, or the table's hotkeys).
+- Cheat Engine in the trainer settings: choose its program once, add a cheat table per game, start it in the game's Proton prefix (also from the overlay). It closes with the game.
+
+## Unreleased: overlay look
+
+- Fixed: cheats left switched on are now switched on in a freshly started trainer, without opening the overlay.
+- The overlay is laid out like the Playnite overlay: Show Morpheus in the main menu, FPS and volume cards in the same places and sizes, output devices under the volume bar.
+
 ## Unreleased: trainer layout
 
 - The overlay's trainer panel takes the place of the main buttons, with plain text rows like the Playnite overlay.

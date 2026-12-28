@@ -74,6 +74,7 @@ mod winstate;
 mod hltb;
 mod hltb_probe;
 mod numlock;
+mod cheattable;
 mod trainer;
 mod trainercheats;
 mod install;

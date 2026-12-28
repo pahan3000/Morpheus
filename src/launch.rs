@@ -430,6 +430,51 @@ pub fn launch_trainer(entry: &Entry, exe: &Path, proton: &str, delay_s: u32) -> 
     if !exe.is_file() {
         return Err("the trainer's program is missing, import it again".into());
     }
+    let plan = tool_plan(entry, exe, proton)?;
+    let name = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let via = if plan.via.is_empty() { String::new() } else { format!(" ({})", plan.via) };
+    let key = entry.key();
+    if delay_s == 0 {
+        // Ending the old instance takes a second or two: not on the window's thread.
+        let name2 = name.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = restart_trainer(&plan, &key, &name2) {
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::File::create(trainer_log_path()) {
+                    let _ = writeln!(f, "could not start {name2}: {e}");
+                }
+            }
+        });
+        Ok(format!("Starting trainer {name}{via}"))
+    } else {
+        let name2 = name.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(delay_s as u64));
+            let _ = restart_trainer(&plan, &key, &name2);
+        });
+        Ok(format!("Trainer {name} starts in {delay_s} s{via}"))
+    }
+}
+
+/// Starts Cheat Engine in the game's Proton prefix, so it sees the game's process; `table` is opened with it.
+pub fn launch_cheat_engine(entry: &Entry, exe: &Path, table: Option<&Path>, proton: &str) -> Result<String, String> {
+    if !exe.is_file() {
+        return Err("its program is missing, choose it again".into());
+    }
+    let mut plan = tool_plan(entry, exe, proton)?;
+    if let Some(t) = table {
+        if let Some(d) = t.parent() {
+            with_mount(&mut plan.env, d);
+        }
+        // Wine sees the Linux file system as drive Z:
+        plan.args.push(format!("Z:{}", t.to_string_lossy().replace('/', "\\")));
+    }
+    spawn(&plan).map_err(|e| e.to_string())?;
+    Ok("Starting Cheat Engine".into())
+}
+
+/// How to run a Windows tool beside a game, in the game's own prefix.
+fn tool_plan(entry: &Entry, exe: &Path, proton: &str) -> Result<Plan, String> {
     let w = match entry {
         Entry::Steam(g) => {
             let prefix = crate::achievements::steam_prefix(&g.install_dir, g.appid);
@@ -465,29 +510,7 @@ pub fn launch_trainer(entry: &Entry, exe: &Path, proton: &str, delay_s: u32) -> 
     let mut argv = argv_run.into_iter();
     let program = argv.next().ok_or("nothing to run")?;
     let plan = Plan { program, args: argv.collect(), cwd: dir, env, via: w.via };
-    let name = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let via = if plan.via.is_empty() { String::new() } else { format!(" ({})", plan.via) };
-    let key = entry.key();
-    if delay_s == 0 {
-        // Ending the old instance takes a second or two: not on the window's thread.
-        let name2 = name.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = restart_trainer(&plan, &key, &name2) {
-                use std::io::Write;
-                if let Ok(mut f) = std::fs::File::create(trainer_log_path()) {
-                    let _ = writeln!(f, "could not start {name2}: {e}");
-                }
-            }
-        });
-        Ok(format!("Starting trainer {name}{via}"))
-    } else {
-        let name2 = name.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(delay_s as u64));
-            let _ = restart_trainer(&plan, &key, &name2);
-        });
-        Ok(format!("Trainer {name} starts in {delay_s} s{via}"))
-    }
+    Ok(plan)
 }
 
 /// Opens Steam's install dialog for a game in the library.
