@@ -48,6 +48,9 @@ pub struct OptiIni {
     /// (HelixSR Scaler has no custom upscalers), so the ini selects FSR instead of `DittoSR`.
     #[serde(skip)]
     pub ditto_swap: bool,
+    /// HelixSR type: "true" selects FSR 4 INT8 instead of HelixSR's DLSS ("Force FSR 4 INT8 over HelixSR").
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub helix_int8: Option<String>,
     /// `[Sharpness]` OverrideSharpness=true + Sharpness (0.0 - 1.0).
     #[serde(default, skip_serializing_if = "is_none")]
     pub sharpness: Option<f64>,
@@ -132,6 +135,7 @@ impl OptiIni {
             self.opti_channel.is_some(),
             self.upscaler.is_some(),
             self.hlx_fsr4.is_some(),
+            self.helix_int8.is_some(),
             self.sharpness.is_some(),
             self.ratios.is_some(),
             self.fg_enabled.is_some(),
@@ -468,7 +472,7 @@ pub fn edits(o: &OptiIni, text: &str) -> Vec<Edit> {
             v.push(e("Upscalers", "VulkanUpscaler", vk));
         }
         v.push(e("DLSS", "Enabled", "true"));
-    } else if crate::hlx::fsr_mode(&o.hlx_fsr4).is_some() {
+    } else if crate::hlx::fsr_mode(&o.hlx_fsr4).is_some() || o.helix_int8.as_deref() == Some("true") {
         // Same routing as every FSR 4 INT8 DLL (the injector's Fsr4Int8Toggler.ApplyInt8Settings), with the
         // INT8 force on: HLX FSR 4 is an INT8 build. It replaces a generic upscaler choice.
         let ffx = uses_ffx_names(text);
@@ -1109,6 +1113,25 @@ mod tests {
         std::fs::create_dir_all(&bare).unwrap();
         write_overrides_to(&o, Some(&bare), Some(INI.replace("ffx (", "fsr31 (").as_str()), OverrideFiles::default(), &Default::default(), &out);
         assert!(std::fs::read_to_string(&out).unwrap().contains("set\tUpscalers\tDx12Upscaler\tfsr31\t*\n"));
+    }
+
+    #[test]
+    fn helix_int8_tick_overrides_dlss_and_goes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        let ini = game.join("OptiScaler.ini");
+        std::fs::write(&ini, "[Upscalers]\nDx11Upscaler=auto\nDx12Upscaler=auto\nVulkanUpscaler=auto\n\n[FSR]\nFsr4ForceEnableInt8=auto\n").unwrap();
+        let sp = dir.path().join("state.json");
+        let read = |k: &str, s: &str| get(&std::fs::read_to_string(&ini).unwrap(), s, k);
+        let on = OptiIni { upscaler: Some("dlss".into()), helix_int8: Some("true".into()), ..Default::default() };
+        apply_with(&on, Some(&game), Some(&sp), None);
+        assert_eq!(read("Dx12Upscaler", "Upscalers").as_deref(), Some("fsr31"));
+        assert_eq!(read("Fsr4ForceEnableInt8", "FSR").as_deref(), Some("true"));
+        let off = OptiIni { upscaler: Some("dlss".into()), ..Default::default() };
+        apply_with(&off, Some(&game), Some(&sp), None);
+        assert_eq!(read("Dx12Upscaler", "Upscalers").as_deref(), Some("dlss"));
+        assert_eq!(read("Fsr4ForceEnableInt8", "FSR").as_deref(), Some("auto"));
     }
 
     #[test]

@@ -808,6 +808,15 @@ fn opti_ini_ui(ui: &mut egui::Ui, scope: &str, up: Upscaler, o: &mut crate::opti
         changed |= opti_choice(ui, scope, "hlx", "Upscaler add-on:", &mut o.hlx_fsr4, oi::HLX_FSR4);
         } else if up == Upscaler::HelixSr {
             changed |= opti_choice(ui, scope, "hlx", "Upscaler add-on:", &mut o.hlx_fsr4, oi::HLX_FSR4_HELIXSR);
+            // The HLX FSR 4 add-ons already run FSR 4 INT8 and DittoSR replaces the upscaler: nothing to force then.
+            let hlx = crate::hlx::fsr_mode(&o.hlx_fsr4).is_some();
+            let ditto = crate::dittosr::wants(&o.hlx_fsr4);
+            let mut on = hlx || (!ditto && o.helix_int8.as_deref() == Some("true"));
+            let tick = ui.add_enabled(!hlx && !ditto, egui::Checkbox::new(&mut on, "Force FSR 4 INT8 over HelixSR"));
+            if tick.on_hover_text("Use FSR 4 INT8 instead of HelixSR's DLSS").changed() {
+                o.helix_int8 = on.then(|| "true".to_string());
+                changed = true;
+            }
         }
         changed |= opti_number(ui, "Override sharpness", &mut o.sharpness, 0.5, 0.0..=1.0, 0.01);
         let mut r = o.ratios;

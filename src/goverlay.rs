@@ -655,6 +655,9 @@ pub fn prepare(g: &Game, t: &GameToggles, _mh_conf: Option<&Path>) -> Prepared {
     if t.upscaler != Upscaler::Optiscaler && !helix_fsr4 && !opti.ditto_swap {
         opti.hlx_fsr4 = None;
     }
+    if t.upscaler != Upscaler::HelixSr {
+        opti.helix_int8 = None;
+    }
     default_upscaler(t.upscaler, &mut opti);
     let hlx_roots = crate::hlx::roots(base_dir().as_deref());
     let hlx_mode = crate::hlx::fsr_mode(&opti.hlx_fsr4).map(str::to_string);

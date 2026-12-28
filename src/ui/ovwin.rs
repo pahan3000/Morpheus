@@ -32,10 +32,7 @@ pub(super) struct OvPal {
     aside_base: Color32,
     icon_bg: Color32,
     btn_focus: Color32,
-    btn_sel: Color32,
-    btn_hover: Color32,
     btn: Color32,
-    btn_text: Color32,
     menu_sel: Color32,
     track: Color32,
     muted_fill: Color32,
@@ -64,11 +61,8 @@ const OV_OLED: OvPal = OvPal {
     dim: ovc(150, 150, 150),
     aside_base: ovc(0, 0, 0),
     icon_bg: ovc(6, 6, 6),
-    btn_focus: ovc(122, 122, 122),
-    btn_sel: ovc(105, 105, 105),
-    btn_hover: ovc(52, 52, 52),
+    btn_focus: Color32::from_rgba_premultiplied(42, 42, 42, 42),
     btn: Color32::from_rgba_premultiplied(13, 13, 13, 13),
-    btn_text: ovc(214, 214, 214),
     menu_sel: ovc(58, 58, 58),
     track: ovc(120, 120, 120),
     muted_fill: ovc(104, 104, 104),
@@ -442,6 +436,13 @@ fn paint_bolt(p: &egui::Painter, c: egui::Pos2, size: f32) {
     }
 }
 
+/// The part of an image of size `image` that fills a frame of size `frame` without stretching (centred).
+fn fill_uv(image: egui::Vec2, frame: egui::Vec2) -> Rect {
+    let (i, f) = (image.x / image.y.max(1.0), frame.x / frame.y.max(1.0));
+    let size = if i > f { vec2(f / i.max(0.001), 1.0) } else { vec2(1.0, i / f.max(0.001)) };
+    Rect::from_center_size(egui::pos2(0.5, 0.5), size)
+}
+
 /// A small section title, as in the Playnite overlay (semibold, half-transparent grey).
 fn ov_heading(ui: &mut egui::Ui, text: &str, k: f32) {
     let grey = Color32::from_rgba_unmultiplied(128, 128, 128, 170);
@@ -467,19 +468,19 @@ fn paint_time_icon(p: &egui::Painter, c: egui::Pos2, k: f32, stopwatch: bool) {
 
 fn ov_button(ui: &mut egui::Ui, size: egui::Vec2, text: &str, font: f32, selected: bool, focused: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let fill = if focused {
-        opal().btn_focus
-    } else if selected {
-        opal().btn_sel
-    } else if resp.hovered() {
-        opal().btn_hover
-    } else {
-        opal().btn
-    };
+    let radius = rect.height() * 0.2;
+    // As in the Playnite overlay: the chosen item is a grey pane fading from the top left, and the controller
+    // focus / mouse only lifts a button a little.
+    let lit = focused || resp.hovered();
     let p = ui.painter();
-    p.rect_filled(rect, rect.height() * 0.17, fill);
-    let col = if selected || focused { Color32::WHITE } else { opal().btn_text };
-    p.text(rect.center(), Align2::CENTER_CENTER, text, super::seg(super::SEG_SEMI, font), col);
+    if selected {
+        let add = if lit { 14.0 } else { 0.0 };
+        let px = 1.0 / ui.ctx().pixels_per_point();
+        p.add(egui::Shape::mesh(card_mesh(rect, radius, px, |t| Color32::from_gray((108.0 - 40.0 * t.clamp(0.0, 1.0) + add) as u8))));
+    } else {
+        p.rect_filled(rect, radius, if lit { opal().btn_focus } else { opal().btn });
+    }
+    p.text(rect.center(), Align2::CENTER_CENTER, text, super::seg(super::SEG_SEMI, font), Color32::WHITE);
     resp
 }
 
@@ -874,7 +875,7 @@ fn card_shade(t: f32) -> Color32 {
 }
 
 /// A rounded rectangle filled with the diagonal fade, with a soft one-pixel edge and no outline.
-fn card_mesh(rect: Rect, radius: f32, px: f32) -> egui::Mesh {
+fn card_mesh(rect: Rect, radius: f32, px: f32, fade: impl Fn(f32) -> Color32) -> egui::Mesh {
     const ARC: usize = 8;
     const SIDE: usize = 16;
     let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
@@ -902,7 +903,7 @@ fn card_mesh(rect: Rect, radius: f32, px: f32) -> egui::Mesh {
         }
     }
     let diag = rect.size();
-    let shade = |q: egui::Pos2| card_shade((q - rect.min).dot(diag) / diag.length_sq().max(1.0));
+    let shade = |q: egui::Pos2| fade((q - rect.min).dot(diag) / diag.length_sq().max(1.0));
     let mut mesh = egui::Mesh::default();
     mesh.colored_vertex(rect.center(), shade(rect.center()));
     for &(q, n) in &line {
@@ -931,7 +932,7 @@ impl Card {
         let slot = ui.painter().add(egui::Shape::Noop);
         let resp = egui::Frame::NONE.inner_margin(self.margin).show(ui, add);
         let px = 1.0 / ui.ctx().pixels_per_point();
-        ui.painter().set(slot, egui::Shape::mesh(card_mesh(resp.response.rect, 12.0 * self.k, px)));
+        ui.painter().set(slot, egui::Shape::mesh(card_mesh(resp.response.rect, 12.0 * self.k, px, card_shade)));
         resp
     }
 }
@@ -1612,7 +1613,7 @@ impl App {
                         });
                     }
                     ui.add_space(8.0 * k);
-                    if ov_button(ui, vec2(w, snap(37.0 * k)), "Disable FPS cap", 15.0 * k, toggles_fps.is_none(), in_fps(1, 0)).clicked() {
+                    if ov_button(ui, vec2(w, snap(37.0 * k)), "Disable FPS cap", 15.0 * k, false, in_fps(1, 0)).clicked() {
                         new_fps = Some(None);
                     }
                     ui.add_space(8.0 * k);
@@ -1677,7 +1678,7 @@ impl App {
                                 for (i, (id, name, def)) in outputs.iter().enumerate() {
                                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0 * k), Sense::click());
                                     if on && dev_focus == Some(i) {
-                                        ui.painter().rect_filled(r, 4.0 * k, opal().btn_focus);
+                                        ui.painter().rect_filled(r, 4.0 * k, Color32::from_gray(98));
                                     } else if *def || resp.hovered() {
                                         ui.painter().rect_filled(r, 4.0 * k, opal().menu_sel);
                                     }
@@ -1701,13 +1702,18 @@ impl App {
             // ---- right: cover and playtime
             if let Some(path) = &cover {
                 egui::Area::new(egui::Id::new("ov_cover")).fixed_pos(at(1428.0, 144.0)).order(egui::Order::Foreground).show(ctx, |ui| {
-                    let img = ui.add(egui::Image::new(format!("file://{}", path.display())).fit_to_exact_size(vec2(448.0 * k, 628.0 * k)).corner_radius(10.0 * k));
+                    // As in the Playnite overlay: the cover fills its frame (a little is trimmed off a taller one), so it
+                    // is exactly as wide as the playtime bar under it.
+                    let size = vec2(snap(448.0 * k), snap(628.0 * k));
+                    let image = egui::Image::new(format!("file://{}", path.display())).maintain_aspect_ratio(false).fit_to_exact_size(size).corner_radius(10.0 * k);
+                    let uv = image.load_for_size(ui.ctx(), size).ok().and_then(|t| t.size()).map_or(Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), |px| fill_uv(px, size));
+                    let img = ui.add(image.uv(uv));
                     ui.painter().rect_stroke(img.rect, 10.0 * k, Stroke::new(1.0_f32, Color32::from_white_alpha(56)), egui::StrokeKind::Inside);
                 });
             }
             egui::Area::new(egui::Id::new("ov_playtime")).fixed_pos(at(1428.0, 775.0)).order(egui::Order::Foreground).show(ctx, |ui| {
                 card_frame(0.0, k).show(ui, |ui| {
-                    let (rect, _) = ui.allocate_exact_size(vec2(snap(446.0 * k), snap(65.0 * k)), Sense::hover());
+                    let (rect, _) = ui.allocate_exact_size(vec2(snap(448.0 * k), snap(65.0 * k)), Sense::hover());
                     let p = ui.painter();
                     let pos = |x: f32, y: f32| rect.min + vec2(x, y) * k;
                     let grey = Color32::from_rgba_unmultiplied(128, 128, 128, 160);
