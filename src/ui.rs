@@ -808,13 +808,12 @@ fn opti_ini_ui(ui: &mut egui::Ui, scope: &str, up: Upscaler, o: &mut crate::opti
         changed |= opti_choice(ui, scope, "hlx", "Upscaler add-on:", &mut o.hlx_fsr4, oi::HLX_FSR4);
         } else if up == Upscaler::HelixSr {
             changed |= opti_choice(ui, scope, "hlx", "Upscaler add-on:", &mut o.hlx_fsr4, oi::HLX_FSR4_HELIXSR);
-            // The HLX FSR 4 add-ons already run FSR 4 INT8 and DittoSR replaces the upscaler: nothing to force then.
-            let hlx = crate::hlx::fsr_mode(&o.hlx_fsr4).is_some();
-            let ditto = crate::dittosr::wants(&o.hlx_fsr4);
-            let mut on = hlx || (!ditto && o.helix_int8.as_deref() == Some("true"));
-            let tick = ui.add_enabled(!hlx && !ditto, egui::Checkbox::new(&mut on, "Force FSR 4 INT8 over HelixSR"));
-            if tick.on_hover_text("Use FSR 4 INT8 instead of HelixSR's DLSS").changed() {
-                o.helix_int8 = on.then(|| "true".to_string());
+            // Which of the two the game starts with: the add-on, or HelixSR's DLSS. Both stay in OptiScaler's menu.
+            let add_on = crate::hlx::fsr_mode(&o.hlx_fsr4).is_some() || crate::dittosr::wants(&o.hlx_fsr4);
+            let mut on = add_on && o.helix_int8.as_deref() != Some("false");
+            let tick = ui.add_enabled(add_on, egui::Checkbox::new(&mut on, "Use the add-on as the default upscaler"));
+            if tick.on_hover_text("Unticked: the game starts with HelixSR's DLSS").changed() {
+                o.helix_int8 = (!on).then(|| "false".to_string());
                 changed = true;
             }
         }

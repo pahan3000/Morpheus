@@ -48,7 +48,8 @@ pub struct OptiIni {
     /// (HelixSR Scaler has no custom upscalers), so the ini selects FSR instead of `DittoSR`.
     #[serde(skip)]
     pub ditto_swap: bool,
-    /// HelixSR type: "true" selects FSR 4 INT8 instead of HelixSR's DLSS ("Force FSR 4 INT8 over HelixSR").
+    /// HelixSR type: "false" keeps HelixSR's DLSS as the default next to an add-on ("Use the add-on as the default
+    /// upscaler" unticked); the add-on's DLL is swapped in all the same, to be picked in OptiScaler's menu.
     #[serde(default, skip_serializing_if = "is_none")]
     pub helix_int8: Option<String>,
     /// `[Sharpness]` OverrideSharpness=true + Sharpness (0.0 - 1.0).
@@ -448,7 +449,10 @@ pub fn edits(o: &OptiIni, text: &str) -> Vec<Edit> {
         v.push(e("Upscalers", "Dx12Upscaler", d12));
         v.push(e("Upscalers", "VulkanUpscaler", vk));
     }
-    if o.ditto_swap && crate::dittosr::wants(&o.hlx_fsr4) {
+    let pick_add_on = o.helix_int8.as_deref() != Some("false");
+    if o.ditto_swap && !pick_add_on {
+        // HelixSR's DLSS stays selected.
+    } else if o.ditto_swap && crate::dittosr::wants(&o.hlx_fsr4) {
         // HelixSR type: DittoSR sits where OptiScaler's FSR DLL was, so FSR is what gets selected.
         let ffx = uses_ffx_names(text);
         v.retain(|x| x.section != "Upscalers");
@@ -472,14 +476,16 @@ pub fn edits(o: &OptiIni, text: &str) -> Vec<Edit> {
             v.push(e("Upscalers", "VulkanUpscaler", vk));
         }
         v.push(e("DLSS", "Enabled", "true"));
-    } else if crate::hlx::fsr_mode(&o.hlx_fsr4).is_some() || o.helix_int8.as_deref() == Some("true") {
+    } else if crate::hlx::fsr_mode(&o.hlx_fsr4).is_some() {
         // Same routing as every FSR 4 INT8 DLL (the injector's Fsr4Int8Toggler.ApplyInt8Settings), with the
         // INT8 force on: HLX FSR 4 is an INT8 build. It replaces a generic upscaler choice.
         let ffx = uses_ffx_names(text);
-        v.retain(|x| x.section != "Upscalers");
-        v.push(e("Upscalers", "Dx11Upscaler", if ffx { "ffx_12" } else { "fsr31_12" }));
-        v.push(e("Upscalers", "Dx12Upscaler", if ffx { "ffx" } else { "fsr31" }));
-        v.push(e("Upscalers", "VulkanUpscaler", if ffx { "ffx_12" } else { "fsr31_12" }));
+        if pick_add_on {
+            v.retain(|x| x.section != "Upscalers");
+            v.push(e("Upscalers", "Dx11Upscaler", if ffx { "ffx_12" } else { "fsr31_12" }));
+            v.push(e("Upscalers", "Dx12Upscaler", if ffx { "ffx" } else { "fsr31" }));
+            v.push(e("Upscalers", "VulkanUpscaler", if ffx { "ffx_12" } else { "fsr31_12" }));
+        }
         if get(text, "FSR", "Fsr4GpuSupport").is_some() {
             // OptiScaler v10 renamed the keys: Fsr4GpuSupport (2 = INT8) replaces Fsr4ForceEnableInt8 and
             // Fsr4Model replaces Fsr4ForceModel. Writing the old names does nothing there.
@@ -1116,22 +1122,15 @@ mod tests {
     }
 
     #[test]
-    fn helix_int8_tick_overrides_dlss_and_goes_back() {
-        let dir = tempfile::tempdir().unwrap();
-        let game = dir.path().join("game");
-        std::fs::create_dir_all(&game).unwrap();
-        let ini = game.join("OptiScaler.ini");
-        std::fs::write(&ini, "[Upscalers]\nDx11Upscaler=auto\nDx12Upscaler=auto\nVulkanUpscaler=auto\n\n[FSR]\nFsr4ForceEnableInt8=auto\n").unwrap();
-        let sp = dir.path().join("state.json");
-        let read = |k: &str, s: &str| get(&std::fs::read_to_string(&ini).unwrap(), s, k);
-        let on = OptiIni { upscaler: Some("dlss".into()), helix_int8: Some("true".into()), ..Default::default() };
-        apply_with(&on, Some(&game), Some(&sp), None);
-        assert_eq!(read("Dx12Upscaler", "Upscalers").as_deref(), Some("fsr31"));
-        assert_eq!(read("Fsr4ForceEnableInt8", "FSR").as_deref(), Some("true"));
-        let off = OptiIni { upscaler: Some("dlss".into()), ..Default::default() };
-        apply_with(&off, Some(&game), Some(&sp), None);
-        assert_eq!(read("Dx12Upscaler", "Upscalers").as_deref(), Some("dlss"));
-        assert_eq!(read("Fsr4ForceEnableInt8", "FSR").as_deref(), Some("auto"));
+    fn helixsr_tick_picks_the_add_on_or_dlss() {
+        let ini = "[Upscalers]\nDx12Upscaler=auto\n";
+        let picked = |o: &OptiIni| edits(o, ini).iter().find(|x| x.key == "Dx12Upscaler").unwrap().value.clone();
+        for (mode, ditto_swap) in [("standard", false), ("dittosr", true)] {
+            let mut o = OptiIni { hlx_fsr4: Some(mode.into()), upscaler: Some("dlss".into()), ditto_swap, ..Default::default() };
+            assert_eq!(picked(&o), "fsr31");
+            o.helix_int8 = Some("false".into());
+            assert_eq!(picked(&o), "dlss");
+        }
     }
 
     #[test]

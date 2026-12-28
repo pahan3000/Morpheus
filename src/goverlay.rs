@@ -803,7 +803,7 @@ pub fn prepare(g: &Game, t: &GameToggles, _mh_conf: Option<&Path>) -> Prepared {
 /// What "Default" means for the ini's upscaler. HelixSR's DLSS runs on GPUs without native DLSS, so its
 /// default is DLSS. The other types cannot count on that and leave the ini as it is.
 fn default_upscaler(u: Upscaler, opti: &mut crate::optiini::OptiIni) {
-    if u == Upscaler::HelixSr && opti.upscaler.is_none() && crate::hlx::fsr_mode(&opti.hlx_fsr4).is_none() {
+    if u == Upscaler::HelixSr && opti.upscaler.is_none() && (crate::hlx::fsr_mode(&opti.hlx_fsr4).is_none() || opti.helix_int8.as_deref() == Some("false")) {
         opti.upscaler = Some("dlss".into());
     }
 }
@@ -865,6 +865,14 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(600));
         let t = std::fs::read_to_string(&p).unwrap();
         assert!(t.contains("hud_compact") && !t.contains("fps_limit") && !t.contains("morpheus-fps"));
+    }
+
+    #[test]
+    fn unticked_helixsr_keeps_the_add_on_but_defaults_to_dlss() {
+        let mut o = crate::optiini::OptiIni { hlx_fsr4: Some("standard".into()), helix_int8: Some("false".into()), ..Default::default() };
+        default_upscaler(Upscaler::HelixSr, &mut o);
+        assert_eq!(o.upscaler.as_deref(), Some("dlss"));
+        assert!(o.hlx_fsr4.is_some()); // its DLL is still swapped in
     }
 
     #[test]

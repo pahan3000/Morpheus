@@ -1,6 +1,7 @@
 # Changelog
 
-- **Force FSR 4 INT8 over HelixSR.** New tick for the HelixSR type (global and per game), as in OptiScaler Injector.
+- **Use the add-on as the default upscaler.** Tick for the HelixSR type (global and per game): untick to start with
+  HelixSR's DLSS and keep HLX FSR 4 / DittoSR for OptiScaler's menu.
 - **Cover and playtime bar are the same width** in the overlay, as in Playnite.
 - **FPS panel highlight like Playnite.** Softer fade on the chosen preset and sync mode, faint controller focus; "Disable FPS cap" no longer stays lit.
 - **DittoSR with HelixSR.** Upscaler add-on **DittoSR** can now be picked with the HelixSR type. It is swapped in as the FSR
