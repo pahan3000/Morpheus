@@ -27,7 +27,6 @@ pub(super) struct OvPal {
     item: Color32,
     selected: Color32,
     divider: Color32,
-    card_fill: (u8, u8, u8, u8),
     card_line: Color32,
     dim: Color32,
     aside_base: Color32,
@@ -61,15 +60,14 @@ const OV_OLED: OvPal = OvPal {
     item: ovc(22, 22, 22),
     selected: ovc(44, 44, 44),
     divider: ovc(40, 40, 40),
-    card_fill: (26, 26, 26, 244),
     card_line: ovc(52, 52, 52),
     dim: ovc(150, 150, 150),
     aside_base: ovc(0, 0, 0),
     icon_bg: ovc(6, 6, 6),
-    btn_focus: ovc(98, 98, 98),
-    btn_sel: ovc(85, 85, 85),
+    btn_focus: ovc(122, 122, 122),
+    btn_sel: ovc(105, 105, 105),
     btn_hover: ovc(52, 52, 52),
-    btn: ovc(36, 36, 36),
+    btn: Color32::from_rgba_premultiplied(13, 13, 13, 13),
     btn_text: ovc(214, 214, 214),
     menu_sel: ovc(58, 58, 58),
     track: ovc(120, 120, 120),
@@ -845,16 +843,82 @@ pub(super) fn paint_pin(p: &egui::Painter, c: egui::Pos2, on: bool, col: Color32
     }
 }
 
-/// The overlay's panels: rounded like the Playnite overlay's (10 at 1.2x), and no outline. An outline
-/// drawn on a rounded corner is what made the edges look rough; the fill alone blends smoothly.
-fn card_frame_xy(px: f32, py: f32, k: f32) -> egui::Frame {
-    egui::Frame::NONE
-        .fill({ let f = opal().card_fill; egui::Color32::from_rgba_unmultiplied(f.0, f.1, f.2, f.3) })
-        .corner_radius(12.0 * k)
-        .inner_margin(vec2(px, py))
+/// The panel colour at `t` (0 = top left corner, 1 = bottom right): the Playnite overlay's default
+/// preset fades from a light to an almost black grey (values sampled from its screenshot).
+fn card_shade(t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let v = if t < 0.5 { 35.0 - 24.0 * t } else { 23.0 - 12.0 * (t - 0.5) };
+    Color32::from_gray(v.round() as u8)
 }
 
-pub(super) fn card_frame(pad: f32, k: f32) -> egui::Frame {
+/// A rounded rectangle filled with the diagonal fade, with a soft one-pixel edge and no outline.
+fn card_mesh(rect: Rect, radius: f32, px: f32) -> egui::Mesh {
+    const ARC: usize = 8;
+    const SIDE: usize = 16;
+    let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
+    let corners = [
+        (egui::pos2(rect.right() - r, rect.top() + r), -90.0_f32),
+        (egui::pos2(rect.right() - r, rect.bottom() - r), 0.0),
+        (egui::pos2(rect.left() + r, rect.bottom() - r), 90.0),
+        (egui::pos2(rect.left() + r, rect.top() + r), 180.0),
+    ];
+    // The outline, clockwise: each point with its outward direction.
+    let mut line = Vec::new();
+    for (i, &(c, from)) in corners.iter().enumerate() {
+        for s in 0..=ARC {
+            let a = (from + 90.0 * s as f32 / ARC as f32).to_radians();
+            let n = vec2(a.cos(), a.sin());
+            line.push((c + n * r, n));
+        }
+        // Points along the straight side, so the middle colour lands where it should.
+        let (next, next_from) = corners[(i + 1) % 4];
+        let a = next_from.to_radians();
+        let n = vec2(a.cos(), a.sin());
+        let (start, end) = (c + n * r, next + n * r);
+        for s in 1..SIDE {
+            line.push((start + (end - start) * (s as f32 / SIDE as f32), n));
+        }
+    }
+    let diag = rect.size();
+    let shade = |q: egui::Pos2| card_shade((q - rect.min).dot(diag) / diag.length_sq().max(1.0));
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.center(), shade(rect.center()));
+    for &(q, n) in &line {
+        mesh.colored_vertex(q, shade(q));
+        mesh.colored_vertex(q + n * px, Color32::TRANSPARENT);
+    }
+    let count = line.len() as u32;
+    for i in 0..count {
+        let (a, b) = (1 + 2 * i, 1 + 2 * ((i + 1) % count));
+        mesh.add_triangle(0, a, b);
+        mesh.add_triangle(a, a + 1, b + 1);
+        mesh.add_triangle(a, b + 1, b);
+    }
+    mesh
+}
+
+/// One of the overlay's panels, rounded like the Playnite overlay's (10 at 1.2x).
+pub(super) struct Card {
+    margin: egui::Vec2,
+    k: f32,
+}
+
+impl Card {
+    pub(super) fn show<R>(self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+        // The fill is painted under the content, once the content has decided the size.
+        let slot = ui.painter().add(egui::Shape::Noop);
+        let resp = egui::Frame::NONE.inner_margin(self.margin).show(ui, add);
+        let px = 1.0 / ui.ctx().pixels_per_point();
+        ui.painter().set(slot, egui::Shape::mesh(card_mesh(resp.response.rect, 12.0 * self.k, px)));
+        resp
+    }
+}
+
+fn card_frame_xy(px: f32, py: f32, k: f32) -> Card {
+    Card { margin: vec2(px, py), k }
+}
+
+pub(super) fn card_frame(pad: f32, k: f32) -> Card {
     card_frame_xy(pad, pad, k)
 }
 
