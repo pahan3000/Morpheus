@@ -159,10 +159,8 @@ pub fn proton_command(proton: &Path, steam_root: &Path, data_path: &Path, instal
         env.push(("STEAM_COMPAT_APP_ID".into(), id.to_string()));
         env.push(("SteamAppId".into(), id.to_string()));
         env.push(("SteamGameId".into(), id.to_string()));
-        if let Some(lib) = libs.first() {
-            env.push(("STEAM_COMPAT_SHADER_PATH".into(), s(&lib.join("shadercache").join(id.to_string()))));
-        }
     }
+    env.push(("STEAM_COMPAT_SHADER_PATH".into(), s(&shader_path(data_path, appid))));
 
     let mut argv: Vec<String> = Vec::new();
     if let Some(r) = &rt {
@@ -175,6 +173,16 @@ pub fn proton_command(proton: &Path, steam_root: &Path, data_path: &Path, instal
     argv.push(s(exe));
     let via = proton.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Proton".into());
     Ok(Wrapped { argv, env, via })
+}
+
+/// Where the per-game shader cache goes. proton-cachyos ignores PROTON_LOCAL_SHADER_CACHE when
+/// this isn't set. A Steam game uses `shadercache/<appid>` in the library that holds its prefix,
+/// as Steam does; any other game keeps the cache inside its own prefix.
+fn shader_path(data_path: &Path, appid: Option<u32>) -> PathBuf {
+    match (appid, data_path.parent().and_then(Path::parent)) {
+        (Some(id), Some(steamapps)) => steamapps.join("shadercache").join(id.to_string()),
+        _ => data_path.join("shadercache"),
+    }
 }
 
 /// The Steam install a game folder belongs to (the one whose libraries hold it), else the first.
@@ -327,6 +335,7 @@ mod tests {
         assert_eq!(env(&w, "SteamAppId"), Some("1145360"));
         assert_eq!(env(&w, "SteamGameId"), Some("1145360"));
         assert_eq!(env(&w, "STEAM_COMPAT_APP_ID"), Some("1145360"));
+        assert_eq!(env(&w, "STEAM_COMPAT_SHADER_PATH"), Some(s(&root.join("steamapps/shadercache/1145360")).as_str()));
         assert_eq!(env(&w, "STEAM_COMPAT_TOOL_PATHS"), Some(format!("{}:{}", s(&proton), s(&rt)).as_str()));
         assert!(env(&w, "STEAM_COMPAT_MOUNTS").unwrap().contains("SteamLinuxRuntime_sniper"));
         assert_eq!(env(&w, "STEAM_COMPAT_LIBRARY_PATHS"), Some(s(&root).as_str()));
@@ -342,7 +351,7 @@ mod tests {
         let w = proton_command(&proton, &root, &root.join("prefix"), &root.join("Games"), None, &exe).unwrap();
         assert_eq!(env(&w, "SteamAppId"), None);
         assert_eq!(env(&w, "STEAM_COMPAT_APP_ID"), None);
-        assert_eq!(env(&w, "STEAM_COMPAT_SHADER_PATH"), None);
+        assert!(env(&w, "STEAM_COMPAT_SHADER_PATH").is_some_and(|p| p.ends_with("/shadercache")));
     }
 
     #[test]
