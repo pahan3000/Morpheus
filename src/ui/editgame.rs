@@ -252,7 +252,7 @@ impl App {
                 Tab::Installation => install_tab(ui, ctx, &mut d, w),
                 Tab::Trainer => {
                     if let Some(entry) = &entry {
-                        super::trainer_section(ui, entry, &self.settings.data.cheat_engine, &mut acts);
+                        super::trainer_section(ui, entry, &crate::launch::cheat_engine_exe(&self.settings.data.cheat_engine), &mut acts);
                     }
                 }
             };

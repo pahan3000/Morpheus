@@ -473,6 +473,45 @@ pub fn launch_cheat_engine(entry: &Entry, exe: &Path, table: Option<&Path>, prot
     Ok("Starting Cheat Engine".into())
 }
 
+/// Where "Install Cheat Engine" puts it, one copy for all games.
+fn ce_dir() -> PathBuf {
+    dirs::data_dir().unwrap_or_default().join("morpheus/cheatengine")
+}
+
+/// The Cheat Engine to run: the one the user chose, else the one Morpheus installed, else empty.
+pub fn cheat_engine_exe(chosen: &str) -> String {
+    let ours = ce_dir().join("cheatengine-x86_64.exe");
+    if chosen.is_empty() && ours.is_file() {
+        ours.to_string_lossy().into_owned()
+    } else {
+        chosen.to_string()
+    }
+}
+
+/// The newest official installer in `dir` (`CheatEngine75.exe` and the like).
+pub fn find_ce_installer(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+            n.strip_prefix("cheatengine").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()) && r.ends_with(".exe"))
+        })
+        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
+        .map(|e| e.path())
+}
+
+/// Runs the installer in the game's prefix, pointed at Morpheus's own folder.
+pub fn install_cheat_engine(entry: &Entry, installer: &Path, proton: &str) -> Result<String, String> {
+    let to = ce_dir();
+    std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+    let mut plan = tool_plan(entry, installer, proton)?;
+    with_mount(&mut plan.env, &to);
+    plan.args.push(format!("/DIR=Z:{}", to.to_string_lossy().replace('/', "\\")));
+    spawn(&plan).map_err(|e| e.to_string())?;
+    Ok("Starting the Cheat Engine installer".into())
+}
+
 /// How to run a Windows tool beside a game, in the game's own prefix.
 fn tool_plan(entry: &Entry, exe: &Path, proton: &str) -> Result<Plan, String> {
     let w = match entry {
@@ -538,6 +577,15 @@ mod tests {
             workdir: workdir.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn finds_only_the_cheat_engine_installer() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("cheatengine-x86_64.exe"), b"").unwrap();
+        assert_eq!(find_ce_installer(tmp.path()), None);
+        std::fs::write(tmp.path().join("CheatEngine75.exe"), b"").unwrap();
+        assert_eq!(find_ce_installer(tmp.path()), Some(tmp.path().join("CheatEngine75.exe")));
     }
 
     #[test]

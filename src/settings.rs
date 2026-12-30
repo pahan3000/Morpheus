@@ -786,6 +786,9 @@ pub struct GameToggles {
     /// Each gets `name=n,b` in `WINEDLLOVERRIDES`, whether or not the scan above is on. See `moddll::parse_names`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub mod_dlls_extra: String,
+    /// DLL names the user crossed out: never added to `WINEDLLOVERRIDES`, even when the scan finds them.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mod_dlls_off: String,
     /// Mod DLLs found in the game folder at launch time, never saved.
     #[serde(skip)]
     pub mod_dlls: Vec<String>,
@@ -805,7 +808,7 @@ fn is_off_upscaler(u: &Upscaler) -> bool {
 
 impl GameToggles {
     pub fn is_empty(&self) -> bool {
-        self.custom.is_empty() && self.fps.is_none() && self.fps_method == FpsMethod::default() && self.vsync == Vsync::Default && self.graph == HudGraph::Default && !self.reshade && self.reshade_method == ReshadeMethod::Auto && self.upscaler == Upscaler::Off && self.tweaks.is_empty() && self.proton.is_empty() && !self.avx2_compat && crate::rcjitcfg::is_default(&self.rcjit) && self.opti.is_empty() && !self.mod_dlls_on && self.mod_dlls_extra.trim().is_empty()
+        self.custom.is_empty() && self.fps.is_none() && self.fps_method == FpsMethod::default() && self.vsync == Vsync::Default && self.graph == HudGraph::Default && !self.reshade && self.reshade_method == ReshadeMethod::Auto && self.upscaler == Upscaler::Off && self.tweaks.is_empty() && self.proton.is_empty() && !self.avx2_compat && crate::rcjitcfg::is_default(&self.rcjit) && self.opti.is_empty() && !self.mod_dlls_on && self.mod_dlls_extra.trim().is_empty() && self.mod_dlls_off.trim().is_empty()
     }
 }
 
@@ -1488,6 +1491,23 @@ fn inherit(old: &GameToggles, new: &GameToggles, game: &GameToggles) -> GameTogg
 }
 
 #[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn preview_shows_typed_and_custom_overrides_without_the_removed_ones() {
+        let t = GameToggles {
+            custom: vec!["WINEDLLOVERRIDES=foo=n".into()],
+            mod_dlls_extra: "winmm, version".into(),
+            mod_dlls_off: "version".into(),
+            ..Default::default()
+        };
+        assert_eq!(overrides_preview(&Resolved::default(), "local:x", None, &t), "foo=n;winmm=n,b");
+        assert_eq!(overrides_preview(&Resolved::default(), "local:x", None, &GameToggles::default()), "");
+    }
+}
+
+#[cfg(test)]
 mod inherit_tests {
     use super::*;
 
@@ -1665,6 +1685,19 @@ fn apply_tweaks(out: &mut Resolved, tw: &Tweaks) {
             out.words.insert(0, "gamemoderun".into());
         }
     }
+}
+
+/// The `WINEDLLOVERRIDES` value Morpheus will set for a game, empty when none. Only looks, changes nothing.
+pub fn overrides_preview(global: &Resolved, key: &str, game_dir: Option<&std::path::Path>, t: &GameToggles) -> String {
+    let mut t = t.clone();
+    t.avx2_compat = false; // adds no overrides, and setting it up copies files
+    let mut warnings = Vec::new();
+    crate::vulkan::resolve_reshade(key, game_dir, &mut t, crate::vulkan::Mode::Preview, &mut warnings);
+    crate::moddll::resolve(game_dir, &mut t, &mut warnings);
+    // apply_toggles only asks whether GOverlay's wrapper is in front, to leave its ReShade to it
+    let wrapper = (t.rs_plan.loader || crate::goverlay::reshade_via_goverlay()).then(|| std::path::Path::new("bgmod"));
+    let r = apply_toggles(global, &t, wrapper, None);
+    r.env.into_iter().find(|(k, _)| k == crate::reshade::OVERRIDES_VAR).map(|(_, v)| v).unwrap_or_default()
 }
 
 pub fn launch_line(global: &Resolved, t: &GameToggles, bgmod: Option<&std::path::Path>, mh_conf: Option<&std::path::Path>) -> String {

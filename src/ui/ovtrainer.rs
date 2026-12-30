@@ -138,7 +138,7 @@ impl App {
     /// A controller press while the panel is open. Returns true when the overlay should close.
     pub(super) fn trainer_pad(&mut self, ev: PadEvent, key: &str, title: &str, actions: &mut Vec<Action>) -> bool {
         let Some(mut p) = self.ov_trainer else { return false };
-        let (_, rows) = rows(key, title, !self.settings.data.cheat_engine.is_empty());
+        let (_, rows) = rows(key, title, !crate::launch::cheat_engine_exe(&self.settings.data.cheat_engine).is_empty());
         p.sel = p.sel.min(rows.len().saturating_sub(1));
         match ev {
             PadEvent::Dir(Dir::Up) => (p.sel, p.armed, p.scroll) = (p.sel.saturating_sub(1), false, true),
@@ -175,7 +175,7 @@ impl App {
             return false;
         }
         let Some(mut p) = self.ov_trainer else { return false };
-        let (_, rows) = rows(key, title, !self.settings.data.cheat_engine.is_empty());
+        let (_, rows) = rows(key, title, !crate::launch::cheat_engine_exe(&self.settings.data.cheat_engine).is_empty());
         let Some(row) = rows.get(i) else { return false };
         let armed = p.armed;
         (p.sel, p.armed) = (i, false);

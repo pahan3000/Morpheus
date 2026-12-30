@@ -1308,7 +1308,7 @@ impl App {
         let dev_focus = self.ov_dev;
         let lit = self.ov_lit;
         let trainer = self.ov_trainer;
-        let trainer_rows = trainer.map(|_| super::ovtrainer::rows(&fps_key, &game_name, !self.settings.data.cheat_engine.is_empty()));
+        let trainer_rows = trainer.map(|_| super::ovtrainer::rows(&fps_key, &game_name, !crate::launch::cheat_engine_exe(&self.settings.data.cheat_engine).is_empty()));
         let ov_has_browser = browser.is_some() || trainer.is_some();
         let (mut tab_click, mut row_click, mut pin_click, mut close_browser, mut scroll_done) = (None::<usize>, None::<usize>, None::<usize>, false, false);
         let sony_prompts = match os.prompt_style {

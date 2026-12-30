@@ -668,7 +668,7 @@ enum Action {
     Trainer(String, TrainerOp),
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum TrainerOp {
     Start,
     /// Gets the newest trainer from the site and imports it.
@@ -682,6 +682,8 @@ enum TrainerOp {
     /// Cheat Engine: start it in the game's prefix, choose its program, add or drop the game's table.
     CeStart,
     CePick,
+    CeDownload,
+    CeInstall(std::path::PathBuf),
     CeTable,
     CeRemoveTable,
     /// Opens the table site's search and takes the table that is downloaded next.
@@ -1654,7 +1656,7 @@ impl App {
                 }
             }
             TrainerOp::CeStart => {
-                let exe = std::path::PathBuf::from(&self.settings.data.cheat_engine);
+                let exe = std::path::PathBuf::from(launch::cheat_engine_exe(&self.settings.data.cheat_engine));
                 let name = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 if !procs::trainer_pids(key, &name).is_empty() {
                     self.say("Cheat Engine is already running");
@@ -1667,6 +1669,17 @@ impl App {
                 }
                 let proton = self.trainer_proton(&entry);
                 match launch::launch_cheat_engine(&entry, &exe, table.as_deref(), &proton) {
+                    Ok(m) => self.say(m),
+                    Err(e) => self.say(format!("Cheat Engine: {e}")),
+                }
+            }
+            TrainerOp::CeDownload => {
+                let _ = std::process::Command::new("xdg-open").arg("https://www.cheatengine.org/downloads.php").spawn();
+                self.say("Download the Windows version in your browser, then press Install Cheat Engine");
+            }
+            TrainerOp::CeInstall(file) => {
+                let proton = self.trainer_proton(&entry);
+                match launch::install_cheat_engine(&entry, &file, &proton) {
                     Ok(m) => self.say(m),
                     Err(e) => self.say(format!("Cheat Engine: {e}")),
                 }
@@ -1945,7 +1958,7 @@ impl App {
         self.trainer_watch.retain(|k, _| live.contains(k));
         for key in live {
             let trainer = crate::trainer::get(key).map(|t| t.label());
-            let ce = std::path::Path::new(&self.settings.data.cheat_engine).file_name().map(|n| n.to_string_lossy().into_owned());
+            let ce = std::path::Path::new(&launch::cheat_engine_exe(&self.settings.data.cheat_engine)).file_name().map(|n| n.to_string_lossy().into_owned());
             let names: Vec<String> = [trainer, ce].into_iter().flatten().filter(|n| !procs::trainer_pids(key, n).is_empty()).collect();
             if names.is_empty() {
                 self.trainer_watch.remove(key);
@@ -6340,7 +6353,7 @@ if key_row(ui, "Menu", "Home", &mut k.rs_menu, true) { dirty = true; }
                                             .checkbox(&mut d.mod_dlls_on, "WINEDLLOVERRIDES")
                                             .on_hover_text("At every launch, looks next to the game's exes and adds name=n,b to WINEDLLOVERRIDES for each mod DLL found. A game's own Tweaks window still overrides this.")
                                             .changed();
-                                        dirty |= add_dll_row(ui, &mut d.mod_dlls_extra, None);
+                                        dirty |= dll_bars(ui, &[], &mut d.mod_dlls_extra, &mut d.mod_dlls_off, None);
                                         ui.add_space(6.0);
                                         dirty |= tweaks_panel(ui, &mut d.tweaks, "global", intro);
                                     }
@@ -8843,6 +8856,16 @@ fn trainer_section(ui: &mut egui::Ui, entry: &Entry, cheat_engine: &str, actions
             op = Some(TrainerOp::CeFind);
         }
         if cheat_engine.is_empty() {
+            if ui.button("Download Cheat Engine").on_hover_text("Opens the official download page. Save the Windows installer to Downloads, then press Install.").clicked() {
+                op = Some(TrainerOp::CeDownload);
+            }
+            let installer = cached_scan(ui.ctx(), egui::Id::new("ce-installer"), || dirs::download_dir().and_then(|d| launch::find_ce_installer(&d)));
+            if let Some(file) = installer
+                && ui.button("Install Cheat Engine").on_hover_text("Runs the installer from Downloads. Keep the folder it suggests, and decline any extra offers.").clicked()
+            {
+                op = Some(TrainerOp::CeInstall(file));
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(3));
             if ui.button("Choose program…").on_hover_text("cheatengine-x86_64.exe from an installed or unpacked Cheat Engine folder").clicked() {
                 op = Some(TrainerOp::CePick);
             }
@@ -10131,11 +10154,32 @@ mod tests {
 }
 
 
-/// "Add DLL" button for a mod DLL the scan does not pick up, with the added names listed beside it (✕ removes
-/// one). `names` is `mod_dlls_extra`: each name gets `name=n,b` in WINEDLLOVERRIDES at launch.
-fn add_dll_row(ui: &mut egui::Ui, names: &mut String, start: Option<&std::path::Path>) -> bool {
-    let mut list = crate::moddll::parse_names(names);
+/// One small bar per DLL that goes into WINEDLLOVERRIDES (✕ takes it out), then "Add DLL". `found` is what the
+/// scan sees in the game folder, `extra` is `mod_dlls_extra` and `off` is `mod_dlls_off`.
+fn dll_bars(ui: &mut egui::Ui, found: &[String], extra: &mut String, off: &mut String, start: Option<&std::path::Path>) -> bool {
+    let mut added = crate::moddll::parse_names(extra);
+    let mut removed = crate::moddll::parse_names(off);
+    let mut names = found.to_vec();
+    names.extend(added.iter().filter(|n| !found.contains(n)).cloned());
+    names.retain(|n| !removed.contains(n));
     let mut changed = false;
+    for n in &names {
+        egui::Frame::group(ui.style()).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
+            ui.set_width(240.0);
+            ui.horizontal(|ui| {
+                ui.label(format!("{n}.dll"));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("✕").on_hover_text("Don't load this DLL for the game (the file stays)").clicked() {
+                        added.retain(|a| a != n);
+                        if found.contains(n) {
+                            removed.push(n.clone());
+                        }
+                        changed = true;
+                    }
+                });
+            });
+        });
+    }
     ui.horizontal_wrapped(|ui| {
         if ui.button("Add DLL").on_hover_text("For a mod or fix that isn't loading: pick its .dll. The file has to sit next to the game's exe.").clicked()
             && let Some(path) = pick_path_at(false, "Pick the mod's .dll", start)
@@ -10143,26 +10187,22 @@ fn add_dll_row(ui: &mut egui::Ui, names: &mut String, start: Option<&std::path::
             let file = std::path::Path::new(path.trim()).file_name().map(|f| f.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
             if let Some(stem) = file.strip_suffix(".dll") {
                 for n in crate::moddll::parse_names(stem) {
-                    if !list.contains(&n) {
-                        list.push(n);
-                        changed = true;
+                    removed.retain(|r| *r != n);
+                    if !added.contains(&n) {
+                        added.push(n);
                     }
+                    changed = true;
                 }
             }
         }
-        let mut remove = None;
-        for (i, n) in list.iter().enumerate() {
-            if ui.button(format!("{n}.dll  ✕")).on_hover_text("Remove").clicked() {
-                remove = Some(i);
-            }
-        }
-        if let Some(i) = remove {
-            list.remove(i);
+        if !removed.is_empty() && ui.button(format!("Restore removed ({})", removed.len())).clicked() {
+            removed.clear();
             changed = true;
         }
     });
     if changed {
-        *names = list.join(", ");
+        *extra = added.join(", ");
+        *off = removed.join(", ");
     }
     changed
 }
@@ -11139,14 +11179,17 @@ impl App {
                             t.mod_dlls_on = load_mods;
                             changed = true;
                         }
-                        if let Some(dir) = entry_dir(&entry) {
-                            let (found, _) = cached_scan(ui.ctx(), egui::Id::new(("tool_dlls", &key, load_mods)), || crate::moddll::detect(&dir, load_mods, &[]));
-                            if !found.is_empty() {
-                                let fix = !load_mods;
-                                ui.label(RichText::new(format!("{}: {}", if fix { "OnlineFix found, loaded automatically" } else { "Found in the game folder" }, found.iter().map(|n| format!("{n}.dll")).collect::<Vec<_>>().join(", "))).small().weak());
-                            }
+                        let dir = entry_dir(&entry);
+                        let found = dir.as_ref().map(|d| cached_scan(ui.ctx(), egui::Id::new(("tool_dlls", &key, load_mods)), || crate::moddll::detect(d, load_mods, &[])).0).unwrap_or_default();
+                        changed |= dll_bars(ui, &found, &mut t.mod_dlls_extra, &mut t.mod_dlls_off, dir.as_deref());
+                        // everything that will be set, ReShade's and your own launch options included
+                        let state = serde_json::to_string(&t).unwrap_or_default();
+                        let full = cached_scan(ui.ctx(), egui::Id::new(("dll_line", &key, state)), || settings::overrides_preview(&self.options.resolved(), &key, dir.as_deref(), &t));
+                        let line = if full.is_empty() { "WINEDLLOVERRIDES: nothing set".to_string() } else { format!("WINEDLLOVERRIDES=\"{full}\"") };
+                        ui.add(egui::Label::new(RichText::new(line).small().monospace()).wrap());
+                        if t.upscaler != settings::Upscaler::Off {
+                            ui.label(RichText::new("The upscaler may add its own DLL when the game starts.").small().weak());
                         }
-                        changed |= add_dll_row(ui, &mut t.mod_dlls_extra, entry_dir(&entry).as_deref());
                         ui.add_space(4.0);
                         changed |= game_proton_picker(ui, &mut t.proton, &default_proton_name, &protons, proton_note);
                         changed |= tweaks_panel(
@@ -11262,7 +11305,7 @@ impl App {
             .max_width((ctx.content_rect().width() - 40.0).max(300.0))
             .resizable(true)
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 220.0).max(200.0)).show(ui, |ui| trainer_section(ui, &entry, &self.settings.data.cheat_engine, &mut acts));
+                egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 220.0).max(200.0)).show(ui, |ui| trainer_section(ui, &entry, &launch::cheat_engine_exe(&self.settings.data.cheat_engine), &mut acts));
                 ui.add_space(6.0);
                 ui.label(RichText::new(format!("If it does not start, see {}", crate::launch::trainer_log_path().display())).small().color(pal().text_dim));
                 ui.add_space(8.0);

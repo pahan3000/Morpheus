@@ -1,5 +1,8 @@
 # Changelog
 
+- **DLL bars.** A game's WINEDLLOVERRIDES list is now one small bar per DLL; ✕ stops that DLL being loaded, found ones too.
+  Under them is the full WINEDLLOVERRIDES line Morpheus will set.
+- **Download Cheat Engine button.** Opens the official page, then **Install Cheat Engine** runs the downloaded installer; Morpheus finds it by itself.
 - **Use the add-on as the default upscaler.** Tick for the HelixSR type (global and per game): untick to start with
   HelixSR's DLSS and keep HLX FSR 4 / DittoSR for OptiScaler's menu.
 - **Cover and playtime bar are the same width** in the overlay, as in Playnite.

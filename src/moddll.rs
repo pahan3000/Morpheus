@@ -189,6 +189,7 @@ pub fn parse_names(text: &str) -> Vec<String> {
 pub fn resolve(game_dir: Option<&Path>, t: &mut GameToggles, warnings: &mut Vec<String>) {
     t.mod_dlls.clear();
     let managed = managed_names(t);
+    let off = parse_names(&t.mod_dlls_off);
     if let Some(dir) = game_dir {
         let (found, notes) = detect(dir, t.mod_dlls_on, &managed);
         t.mod_dlls = found;
@@ -201,6 +202,7 @@ pub fn resolve(game_dir: Option<&Path>, t: &mut GameToggles, warnings: &mut Vec<
             t.mod_dlls.push(n);
         }
     }
+    t.mod_dlls.retain(|n| !off.contains(n));
 }
 
 /// Puts `name=n,b` for each mod DLL into the launch's `WINEDLLOVERRIDES`.
@@ -272,6 +274,19 @@ mod tests {
         t.mod_dlls_on = true;
         resolve(Some(tmp.path()), &mut t, &mut Vec::new());
         assert_eq!(t.mod_dlls, vec!["winmm".to_string()]);
+    }
+
+    #[test]
+    fn crossed_out_dlls_are_not_loaded() {
+        let tmp = tempfile::tempdir().unwrap();
+        touch(&tmp.path().join("game.exe"));
+        touch(&tmp.path().join("winmm.dll"));
+        touch(&tmp.path().join("version.dll"));
+        let mut t = GameToggles::default();
+        t.mod_dlls_on = true;
+        t.mod_dlls_off = "winmm".into();
+        resolve(Some(tmp.path()), &mut t, &mut Vec::new());
+        assert_eq!(t.mod_dlls, vec!["version".to_string()]);
     }
 
     #[test]
