@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use crate::advanced::{perf_log, PERF_ON};
 use crate::perfsys;
+use crate::perfwait;
 
 fn watched() -> &'static Mutex<HashSet<String>> {
     static M: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -145,6 +146,10 @@ fn sampler(key: &str) {
     let mut frames = perfsys::Frames::new();
     let mut tally = perfsys::Tally::default();
     let mut libs = String::new();
+    let watch = perfwait::Watch::start();
+    let mut disks = perfwait::Disks::default();
+    let mut shaders = perfwait::Shaders::default();
+    let mut versions = false;
     perf_log(&format!(
         "[{key}] sampling starts (session {}, desktop {})",
         std::env::var("XDG_SESSION_TYPE").unwrap_or_default(),
@@ -202,6 +207,8 @@ fn sampler(key: &str) {
         // the first pass only takes the starting values of every counter
         let s = sys.sample(&pids, dt, tck);
         let fr = frames.read(&pids);
+        watch.set_pids(&pids);
+        let (waits, disk, grown) = (watch.take(), disks.sample(), shaders.sample());
         if tick > 1 {
             let cpu = total as f64 / tck / dt * 100.0;
             let g = match gpu() {
@@ -219,6 +226,12 @@ fn sampler(key: &str) {
             for l in &s.lines {
                 perf_log(&format!("[{key}] {l}"));
             }
+            // the details of a second with a freeze (or of every second when frame times are unknown)
+            if fr.as_ref().is_none_or(|f| f.slow > 0) {
+                for l in waits.iter().chain(&disk).chain(&grown) {
+                    perf_log(&format!("[{key}] freeze: {l}"));
+                }
+            }
             tally.add(&s, fr.as_ref(), gpu().map(|g| g.0), top);
         }
         if tick == 15 && !frames.seen {
@@ -231,6 +244,18 @@ fn sampler(key: &str) {
                     perf_log(&format!("[{key}] setup: {l}"));
                 }
                 libs = now;
+            }
+        }
+        // the game's variables are only there once it has started for real
+        if tick % 5 == 0 {
+            if let Some(l) = shaders.find(&pids) {
+                perf_log(&format!("[{key}] system: {l}"));
+            }
+            if !versions && tick >= 15 {
+                versions = true;
+                for l in perfwait::versions(&pids) {
+                    perf_log(&format!("[{key}] system: {l}"));
+                }
             }
         }
         if tick % 30 == 0 {

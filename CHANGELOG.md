@@ -1,5 +1,7 @@
 # Changelog
 
+- **Performance log: what a freeze waited for.** For seconds with a freeze: what the game's main threads were doing,
+  lowest graphics card clock and power, disk delay and shader cache growth; Proton, Mesa and game build at the start.
 - **Much more detailed performance log.** Every second: FPS and frame times, CPU, GPU, video memory, RAM, swap, disk,
   other busy programs, driver errors; system details at the start and a summary at the end.
 - **DLL bars.** A game's WINEDLLOVERRIDES list is now one small bar per DLL; ✕ stops that DLL being loaded, found ones too.

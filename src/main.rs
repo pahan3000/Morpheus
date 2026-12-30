@@ -50,6 +50,7 @@ mod pad;
 mod padmouse;
 mod perflog;
 mod perfsys;
+mod perfwait;
 mod procs;
 mod railitems;
 mod recomp;
