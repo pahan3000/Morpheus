@@ -1594,6 +1594,11 @@ pub fn apply_toggles(base: &Resolved, t: &GameToggles, bgmod: Option<&std::path:
             set_env(&mut out.env, "MORPHEUS_LIMIT_FILE", &p.with_extension("limit").to_string_lossy());
         }
     }
+    // Performance log: the same layer also reports frame times (it limits nothing without a cap file).
+    if crate::advanced::PERF_ON.load(std::sync::atomic::Ordering::Relaxed) {
+        set_env(&mut out.env, "MORPHEUS_LIMITER", "1");
+        set_env(&mut out.env, "MORPHEUS_FRAMES_DIR", &crate::advanced::frames_dir().to_string_lossy());
+    }
     // ---- ReShade ----
     if t.reshade && t.rs_plan.native {
         // The native Linux ReShade port: its own opt-in Vulkan layer. vkBasalt stays off so the two don't stack.

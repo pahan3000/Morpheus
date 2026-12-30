@@ -2953,6 +2953,11 @@ impl App {
     /// Always writes, even while Steam is running.
     /// Done right now (before a launch, or for a button press): waits for a running background sync first.
     fn sync_steam_force(&mut self, force: bool) {
+        // the launch options depend on the performance log's switch (frame times come from the limiter layer)
+        crate::advanced::PERF_ON.store(self.settings.data.perf_log, std::sync::atomic::Ordering::Relaxed);
+        if self.settings.data.perf_log {
+            let _ = crate::limiter::available();
+        }
         self.steam_sync_at = None;
         if let Some(rx) = self.sync_job.take() {
             if let Ok(Some(out)) = rx.recv() {
@@ -7200,7 +7205,7 @@ ui.add_space(8.0);
         let read = |p: &std::path::Path| crate::advanced::tail(p).unwrap_or_else(|e| format!("Could not read the log: {e}"));
         ui.add_space(6.0);
         ui.add_space(6.0);
-        let perf_hint = "While a game runs, writes a line every 3 seconds to perf.log: the game's CPU use and busiest thread, GPU load and clock, whether the game window has the focus (and every change), and OptiScaler's swapchain / resize / fullscreen lines. Use it to find out what happens when a game turns choppy after an Alt+Tab, then switch it off again. Off by default.";
+        let perf_hint = "While a game runs, writes a detailed report every second to perf.log: FPS and frame times, CPU (cores, speed, heat), GPU (load, clocks, heat, power, video memory), RAM, swap, disk, other busy programs, window focus and driver errors, with a summary at the end. Switch it on BEFORE starting the game (Steam games: close Steam once so the launch options are written). Switch it off after the test. Off by default.";
         let mut off_changed = false;
         for (id, name, path) in crate::advanced::logs() {
             let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file());
@@ -7216,6 +7221,7 @@ ui.add_space(8.0);
                 if sw.changed() {
                     if is_perf {
                         self.settings.data.perf_log = on;
+                        self.steam_sync_at = Some(Instant::now());
                     } else {
                         self.settings.data.logs_off.retain(|o| o != id);
                         if !on {

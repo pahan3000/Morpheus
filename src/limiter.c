@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 typedef void (*Fn)(void);
 typedef Fn (*GPA)(void *, const char *);
@@ -82,6 +83,54 @@ static int64_t next_slot(int64_t now) {
     return t;
 }
 
+// Frame times for the performance log: with MORPHEUS_FRAMES_DIR set, one line a second goes to <dir>/<pid>:
+//   <unix seconds> <frames> <average ms> <99th percentile ms> <worst ms> <frames over 50 ms> <average ms inside present>
+#define FRAMES 2048
+static float ft[FRAMES];
+static int ft_n, ft_slow;
+static int64_t ft_last, ft_since;
+static double ft_sum, ft_present;
+static float ft_worst;
+
+static int by_value(const void *a, const void *b) {
+    float x = *(const float *)a, y = *(const float *)b;
+    return x < y ? -1 : x > y;
+}
+
+// called once per frame, with the time the previous present itself took
+static void frame_mark(int64_t present_ns) {
+    static const char *dir;
+    static int asked;
+    pthread_mutex_lock(&mu);
+    if (!asked) { dir = getenv("MORPHEUS_FRAMES_DIR"); asked = 1; }
+    if (!dir) { pthread_mutex_unlock(&mu); return; }
+    int64_t now = now_ns();
+    if (ft_last) {
+        float ms = (float)((now - ft_last) / 1e6);
+        if (ft_n < FRAMES) ft[ft_n++] = ms;
+        ft_sum += ms;
+        ft_present += present_ns / 1e6;
+        if (ms > ft_worst) ft_worst = ms;
+        if (ms > 50) ft_slow++;
+    } else {
+        ft_since = now;
+    }
+    ft_last = now;
+    if (ft_n && (now - ft_since >= 1000000000LL || ft_n == FRAMES)) {
+        qsort(ft, ft_n, sizeof ft[0], by_value);
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%d", dir, (int)getpid());
+        FILE *f = fopen(path, "a");
+        if (f) {
+            fprintf(f, "%lld %d %.2f %.2f %.2f %d %.2f\n", (long long)time(NULL), ft_n, ft_sum / ft_n,
+                    ft[(ft_n - 1) * 99 / 100], ft_worst, ft_slow, ft_present / ft_n);
+            fclose(f);
+        }
+        ft_n = ft_slow = 0; ft_sum = ft_present = 0; ft_worst = 0; ft_since = now;
+    }
+    pthread_mutex_unlock(&mu);
+}
+
 // Called twice per present: pass 0 before the real vkQueuePresentKHR, pass 1 after it.
 // Early and late mean what MangoHud's fps_limit_method means (src/fps_limiter.h, vulkan.cpp, inject_glx.cpp):
 //   early : waits in pass 0, before the present: smoothest frametimes. Special K's "Normal" mode waits here.
@@ -149,7 +198,9 @@ static int QueuePresent(void *queue, const void *info) {
     pthread_mutex_unlock(&mu);
     if (zink) return next(queue, info);
     pace(0);
+    int64_t before = now_ns();
     int r = next(queue, info);
+    frame_mark(now_ns() - before);
     pace(1);
     return r;
 }
@@ -265,19 +316,19 @@ static void swap_end(void) { if (!--in_swap) pace(1); }
 EXPORT void glXSwapBuffers(void *dpy, unsigned long drawable) {
     void (*f)(void *, unsigned long) = (void (*)(void *, unsigned long))real_of(0);
     if (!f) return;
-    swap_begin(); f(dpy, drawable); swap_end();
+    swap_begin(); int64_t before = now_ns(); f(dpy, drawable); if (in_swap == 1) frame_mark(now_ns() - before); swap_end();
 }
 EXPORT unsigned int eglSwapBuffers(void *dpy, void *surface) {
     unsigned int (*f)(void *, void *) = (unsigned int (*)(void *, void *))real_of(1);
     if (!f) return 0;
-    swap_begin(); unsigned int r = f(dpy, surface); swap_end();
+    swap_begin(); int64_t before = now_ns(); unsigned int r = f(dpy, surface); if (in_swap == 1) frame_mark(now_ns() - before); swap_end();
     return r;
 }
 EXPORT int64_t glXSwapBuffersMscOML(void *dpy, unsigned long drawable, int64_t msc, int64_t div, int64_t rem) {
     int64_t (*f)(void *, unsigned long, int64_t, int64_t, int64_t) =
         (int64_t (*)(void *, unsigned long, int64_t, int64_t, int64_t))real_of(5);
     if (!f) return -1;
-    swap_begin(); int64_t r = f(dpy, drawable, msc, div, rem); swap_end();
+    swap_begin(); int64_t before = now_ns(); int64_t r = f(dpy, drawable, msc, div, rem); if (in_swap == 1) frame_mark(now_ns() - before); swap_end();
     return r;
 }
 static void *hook_of(const char *name, void *real);

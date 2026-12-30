@@ -1,6 +1,6 @@
 //! Game diagnostics log (`perf.log`, Settings → Advanced → Logs → "Game performance"), for hunting problems like
 //! a game that runs choppy after an Alt+Tab. Off by default; with the switch on, one sampler thread per running
-//! game writes a line every 3 seconds:
+//! game writes a few lines every second (the readings live in `perfsys.rs`):
 //!
 //! * game CPU use (all threads) and its busiest thread (a game stuck on one thread shows ~100% there),
 //! * GPU busy % and shader clock (AMD sysfs; nothing is written when the GPU doesn't expose them),
@@ -20,6 +20,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::advanced::{perf_log, PERF_ON};
+use crate::perfsys;
 
 fn watched() -> &'static Mutex<HashSet<String>> {
     static M: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -139,67 +140,110 @@ fn sampler(key: &str) {
     let mut front: Option<Option<bool>> = None;
     let mut opti: Option<(PathBuf, u64)> = None;
     let mut opti_tries = 0u32;
-    let mut first = true;
+    let mut tick = 0u32;
+    let mut sys = perfsys::System::new();
+    let mut frames = perfsys::Frames::new();
+    let mut tally = perfsys::Tally::default();
+    let mut libs = String::new();
     perf_log(&format!(
         "[{key}] sampling starts (session {}, desktop {})",
         std::env::var("XDG_SESSION_TYPE").unwrap_or_default(),
         std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()
     ));
+    for l in perfsys::header() {
+        perf_log(&format!("[{key}] system: {l}"));
+    }
     loop {
-        std::thread::sleep(Duration::from_secs(3));
+        std::thread::sleep(Duration::from_secs(1));
         if !PERF_ON.load(Ordering::Relaxed) {
             return;
         }
         let (pids, _) = crate::procs::game_pids_split(key);
         if pids.is_empty() {
             gone += 1;
-            if gone >= 5 {
+            if gone >= 15 {
+                for l in tally.summary() {
+                    perf_log(&format!("[{key}] summary: {l}"));
+                }
                 perf_log(&format!("[{key}] the game is gone, sampling ends"));
                 return;
             }
             continue;
         }
         gone = 0;
+        tick += 1;
         let dt = last.elapsed().as_secs_f64().max(0.001);
         last = Instant::now();
         let mut total = 0u64;
-        let mut top: (f64, String) = (0.0, String::new());
+        let mut threads: Vec<(f64, String)> = Vec::new();
         let mut cur: HashMap<(u32, u32), u64> = HashMap::new();
         for &p in &pids {
             for (tid, name, t) in thread_ticks(p) {
                 if let Some(old) = prev.get(&(p, tid)) {
                     let d = t.saturating_sub(*old);
                     total += d;
-                    let pct = d as f64 / tck / dt * 100.0;
-                    if pct > top.0 {
-                        top = (pct, name.clone());
+                    if d > 0 {
+                        threads.push((d as f64 / tck / dt * 100.0, name));
                     }
                 }
                 cur.insert((p, tid), t);
             }
         }
         prev = cur;
-        let f = crate::windows::game_in_front(&pids);
-        if front != Some(f) {
-            perf_log(&format!("[{key}] focus: the game window is {}", match f { Some(true) => "IN FRONT", Some(false) => "NOT in front", None => "unknown (can't be told)" }));
-            front = Some(f);
+        threads.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // asking who has the focus costs a KWin query, so only every third second
+        if tick % 3 == 1 {
+            let f = crate::windows::game_in_front(&pids);
+            if front != Some(f) {
+                perf_log(&format!("[{key}] focus: the game window is {}", match f { Some(true) => "IN FRONT", Some(false) => "NOT in front", None => "unknown (can't be told)" }));
+                front = Some(f);
+            }
         }
-        if !first {
+        // the first pass only takes the starting values of every counter
+        let s = sys.sample(&pids, dt, tck);
+        let fr = frames.read(&pids);
+        if tick > 1 {
             let cpu = total as f64 / tck / dt * 100.0;
             let g = match gpu() {
                 Some((b, Some(c))) => format!(" gpu={b}% sclk={c}MHz"),
                 Some((b, None)) => format!(" gpu={b}%"),
                 None => String::new(),
             };
-            perf_log(&format!("[{key}] cpu={cpu:.0}% busiest_thread={}({:.0}%){g} procs={}", top.1, top.0, pids.len()));
+            let top = threads.first().map_or(0.0, |t| t.0);
+            let list: Vec<String> = threads.iter().take(4).map(|(p, n)| format!("{n}({p:.0}%)")).collect();
+            perf_log(&format!("[{key}] cpu={cpu:.0}% busiest_thread={}{g} procs={}", list.first().map_or("-", String::as_str), pids.len()));
+            if let Some(f) = &fr {
+                perf_log(&format!("[{key}] frames: {}", f.text()));
+            }
+            perf_log(&format!("[{key}] threads: {}", list.join(" ")));
+            for l in &s.lines {
+                perf_log(&format!("[{key}] {l}"));
+            }
+            tally.add(&s, fr.as_ref(), gpu().map(|g| g.0), top);
         }
-        first = false;
-        if opti.is_none() && opti_tries < 10 {
+        if tick == 15 && !frames.seen {
+            perf_log(&format!("[{key}] frames: none. The frame time layer is not in this game (switch the log on before starting it; for Steam games close Steam once first)"));
+        }
+        if tick % 10 == 5 {
+            let now = perfsys::game_setup(&pids);
+            if now != libs {
+                for l in now.lines() {
+                    perf_log(&format!("[{key}] setup: {l}"));
+                }
+                libs = now;
+            }
+        }
+        if tick % 30 == 0 {
+            for l in perfsys::kernel_errors(30) {
+                perf_log(&format!("[{key}] kernel: {l}"));
+            }
+        }
+        if opti.is_none() && opti_tries < 30 && tick % 3 == 0 {
             opti_tries += 1;
             if let Some(p) = find_opti_log(&pids) {
                 perf_log(&format!("[{key}] OptiScaler log found: {}", p.display()));
                 opti = Some((p, 0));
-            } else if opti_tries == 10 {
+            } else if opti_tries == 30 {
                 perf_log(&format!("[{key}] no OptiScaler.log next to the game (no OptiScaler, or it logs elsewhere)"));
             }
         }

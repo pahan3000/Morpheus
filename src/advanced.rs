@@ -97,6 +97,14 @@ pub fn perf_log_path() -> PathBuf {
     base(dirs::data_dir()).join("perf.log")
 }
 
+/// Where the frame limiter layer leaves frame times while the diagnostics log is on.
+pub fn frames_dir() -> PathBuf {
+    base(dirs::data_dir()).join("frames")
+}
+
+/// The diagnostics log is detailed (about 2 MB an hour); past this size it moves to `perf.log.old`.
+const PERF_LOG_MAX: u64 = 16 * 1024 * 1024;
+
 /// Whether the diagnostics log is switched on (Settings → Advanced → Logs).
 pub static PERF_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -110,10 +118,8 @@ pub fn perf_log(msg: &str) {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    if std::fs::metadata(&p).is_ok_and(|m| m.len() > OVERLAY_LOG_MAX) {
-        if let Ok(t) = tail(&p) {
-            let _ = std::fs::write(&p, format!("{t}\n"));
-        }
+    if std::fs::metadata(&p).is_ok_and(|m| m.len() > PERF_LOG_MAX) {
+        let _ = std::fs::rename(&p, p.with_extension("log.old"));
     }
     let stamp = time_stamp();
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {

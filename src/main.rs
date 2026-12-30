@@ -49,6 +49,7 @@ mod ovfs;
 mod pad;
 mod padmouse;
 mod perflog;
+mod perfsys;
 mod procs;
 mod railitems;
 mod recomp;

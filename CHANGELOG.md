@@ -1,5 +1,7 @@
 # Changelog
 
+- **Much more detailed performance log.** Every second: FPS and frame times, CPU, GPU, video memory, RAM, swap, disk,
+  other busy programs, driver errors; system details at the start and a summary at the end.
 - **DLL bars.** A game's WINEDLLOVERRIDES list is now one small bar per DLL; ✕ stops that DLL being loaded, found ones too.
   Under them is the full WINEDLLOVERRIDES line Morpheus will set.
 - **Download Cheat Engine button.** Opens the official page, then **Install Cheat Engine** runs the downloaded installer; Morpheus finds it by itself.
