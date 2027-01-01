@@ -1,0 +1,25 @@
+# Replaces the "nightly" pre-release with the newest code on every push to main.
+name: Nightly
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD > .release_commit
+          git archive --format=tar.gz --prefix=Morpheus/ --add-file=.release_commit -o Morpheus-linux.tar.gz HEAD
+          gh release delete nightly --yes --cleanup-tag || true
+          gh release create nightly Morpheus-linux.tar.gz --prerelease --target "$GITHUB_SHA" --title "Morpheus nightly" --notes "Newest code, untested."
