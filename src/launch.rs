@@ -480,6 +480,11 @@ fn ce_dir() -> PathBuf {
 
 /// The Cheat Engine to run: the one the user chose, else the one Morpheus installed, else empty.
 pub fn cheat_engine_exe(chosen: &str) -> String {
+    if chosen.is_empty()
+        && let Some(linux) = crate::celinux::exe()
+    {
+        return linux.to_string_lossy().into_owned();
+    }
     let ours = ce_dir().join("cheatengine-x86_64.exe");
     if chosen.is_empty() && ours.is_file() {
         ours.to_string_lossy().into_owned()

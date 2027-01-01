@@ -23,6 +23,41 @@ fn nvme() -> Vec<String> {
     dirs.map(|e| read(e.path().join("power/pm_qos_latency_tolerance_us"))).filter(|v| !v.is_empty()).collect()
 }
 
+/// One line per drive: name, model, size, kind and whether it may go to sleep. `disks_on`: the hard drive rule
+/// is saved. A drive's live spin state can only be read as root, so it is not shown.
+fn drives(sys: &Path, disks_on: bool) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(sys.join("block"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("sd") || n.starts_with("nvme"))
+        .collect();
+    names.sort();
+    names
+        .iter()
+        .map(|n| {
+            let d = sys.join("block").join(n);
+            let gb = read(d.join("size")).parse::<u64>().unwrap_or(0) * 512 / 1_000_000_000;
+            let (kind, status) = if n.starts_with("nvme") {
+                // nvme0n1 belongs to the controller nvme0
+                let ctl = n[..n.rfind('n').unwrap_or(n.len())].to_string();
+                let v = read(sys.join("class/nvme").join(ctl).join("power/pm_qos_latency_tolerance_us"));
+                ("NVMe SSD", match v.as_str() {
+                    "0" => "sleep off",
+                    "" => "unknown",
+                    _ => "sleep on",
+                })
+            } else if read(d.join("queue/rotational")) == "1" {
+                ("Hard drive", if disks_on { "spin-down off" } else { "may spin down" })
+            } else {
+                ("SSD", "not changed")
+            };
+            format!("{n} · {} · {gb} GB · {kind} · {status}", read(d.join("device/model")))
+        })
+        .collect()
+}
+
 fn has_hdd() -> bool {
     let dirs = std::fs::read_dir("/sys/block").into_iter().flatten().flatten();
     dirs.filter(|e| e.file_name().to_string_lossy().starts_with("sd")).any(|e| read(e.path().join("queue/rotational")) == "1")
@@ -77,14 +112,11 @@ pub fn ui(ui: &mut egui::Ui) {
     let ssd_on = ssd.iter().all(|v| v == "0");
     // an older rule that names one drive does not count
     let disks_on = read(HDD_FILE).contains("rotational");
-    if !ssd.is_empty() {
-        ui.label(format!("NVMe SSD sleep: {}", if ssd_on { "off" } else { "on" }));
+    for line in drives(Path::new("/sys"), disks_on) {
+        ui.label(line);
     }
-    if disks {
-        ui.label(format!("Hard drive spin-down: {}", if disks_on { "off" } else { "on" }));
-        if hdparm().is_none() {
-            ui.label(RichText::new("Install hdparm for hard drives.").weak());
-        }
+    if disks && hdparm().is_none() {
+        ui.label(RichText::new("Install hdparm for hard drives.").weak());
     }
     let applied = Path::new(NVME_FILE).exists() || Path::new(HDD_FILE).exists();
     ui.horizontal(|ui| {
@@ -108,6 +140,26 @@ pub fn ui(ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drives_are_listed_with_their_status() {
+        let sys = std::env::temp_dir().join(format!("morpheus-drives-{}", std::process::id()));
+        let put = |p: &str, v: &str| {
+            let p = sys.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, v).unwrap();
+        };
+        put("block/nvme0n1/size", "1000215216");
+        put("class/nvme/nvme0/power/pm_qos_latency_tolerance_us", "0");
+        put("block/sda/queue/rotational", "1");
+        put("block/sda/device/model", "Hitachi");
+        put("block/zram0/size", "1");
+        let v = drives(&sys, false);
+        std::fs::remove_dir_all(&sys).unwrap();
+        assert_eq!(v.len(), 2);
+        assert!(v[0].contains("512 GB · NVMe SSD · sleep off"), "{v:?}");
+        assert!(v[1].contains("Hitachi") && v[1].contains("may spin down"), "{v:?}");
+    }
 
     #[test]
     fn the_scripts_are_valid_shell() {

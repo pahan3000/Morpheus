@@ -79,6 +79,7 @@ mod hltb;
 mod hltb_probe;
 mod numlock;
 mod cheattable;
+mod celinux;
 mod trainer;
 mod trainercheats;
 mod install;

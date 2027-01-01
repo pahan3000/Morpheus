@@ -1675,14 +1675,25 @@ impl App {
                     self.say(format!("Cheat Engine: couldn't add Morpheus's script ({e}); only hotkeys will work from here"));
                 }
                 let proton = self.trainer_proton(&entry);
-                match launch::launch_cheat_engine(&entry, &exe, table.as_deref(), &proton) {
+                let windows = exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+                let started = if windows {
+                    launch::launch_cheat_engine(&entry, &exe, table.as_deref(), &proton)
+                } else {
+                    crate::celinux::launch(&exe, table.as_deref())
+                };
+                match started {
                     Ok(m) => self.say(m),
                     Err(e) => self.say(format!("Cheat Engine: {e}")),
                 }
             }
             TrainerOp::CeDownload => {
-                let _ = std::process::Command::new("xdg-open").arg("https://www.cheatengine.org/downloads.php").spawn();
-                self.say("Download the Windows version in your browser, then press Install Cheat Engine");
+                // the downloaded Linux build replaces a program chosen earlier
+                if !self.settings.data.cheat_engine.is_empty() {
+                    self.settings.data.cheat_engine.clear();
+                    if let Err(e) = self.settings.save() {
+                        self.say(format!("Could not save settings: {e}"));
+                    }
+                }
             }
             TrainerOp::CeInstall(file) => {
                 let proton = self.trainer_proton(&entry);
@@ -8865,14 +8876,15 @@ fn trainer_section(ui: &mut egui::Ui, entry: &Entry, cheat_engine: &str, actions
     }
     ui.separator();
     ui.label(RichText::new("Cheat Engine").strong());
+    if crate::celinux::ui(ui) {
+        crate::celinux::download(ui.ctx());
+        op = Some(TrainerOp::CeDownload);
+    }
     ui.horizontal_wrapped(|ui| {
         if ui.button("Find table").on_hover_text("Search FearLess (needs your account there). The next .CT that arrives in Downloads is added.").clicked() {
             op = Some(TrainerOp::CeFind);
         }
         if cheat_engine.is_empty() {
-            if ui.button("Download Cheat Engine").on_hover_text("Opens the official download page. Save the Windows installer to Downloads, then press Install.").clicked() {
-                op = Some(TrainerOp::CeDownload);
-            }
             let installer = cached_scan(ui.ctx(), egui::Id::new("ce-installer"), || dirs::download_dir().and_then(|d| launch::find_ce_installer(&d)));
             if let Some(file) = installer
                 && ui.button("Install Cheat Engine").on_hover_text("Runs the installer from Downloads. Keep the folder it suggests, and decline any extra offers.").clicked()
@@ -10168,7 +10180,7 @@ mod tests {
 }
 
 
-/// One small bar per DLL that goes into WINEDLLOVERRIDES (✕ takes it out), then "Add DLL". `found` is what the
+/// One small bar per DLL that goes into WINEDLLOVERRIDES (✖ takes it out), then "Add DLL". `found` is what the
 /// scan sees in the game folder, `extra` is `mod_dlls_extra` and `off` is `mod_dlls_off`.
 fn dll_bars(ui: &mut egui::Ui, found: &[String], extra: &mut String, off: &mut String, start: Option<&std::path::Path>) -> bool {
     let mut added = crate::moddll::parse_names(extra);
@@ -10183,7 +10195,7 @@ fn dll_bars(ui: &mut egui::Ui, found: &[String], extra: &mut String, off: &mut S
             ui.horizontal(|ui| {
                 ui.label(format!("{n}.dll"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("✕").on_hover_text("Don't load this DLL for the game (the file stays)").clicked() {
+                    if ui.small_button("✖").on_hover_text("Don't load this DLL for the game (the file stays)").clicked() {
                         added.retain(|a| a != n);
                         if found.contains(n) {
                             removed.push(n.clone());

@@ -222,7 +222,9 @@ pub fn install_helper(key: &str, engine: &Path, game: &str) -> std::io::Result<(
     std::fs::create_dir_all(&dir)?;
     let to = dir.join("morpheus.lua");
     // Wine sees the Linux file system as drive Z:
-    let z = |p: &Path| format!("Z:{}", p.to_string_lossy());
+    // (the Linux build takes the paths as they are)
+    let windows = engine.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    let z = |p: &Path| format!("{}{}", if windows { "Z:" } else { "" }, p.to_string_lossy());
     let _ = std::fs::remove_file(beside(key, "status"));
     let text = SCRIPT.replace("@SELF@", &z(&to)).replace("@REQUEST@", &z(&beside(key, "request"))).replace("@STATUS@", &z(&beside(key, "status"))).replace("@GAME@", &game.replace("]]", ""));
     std::fs::write(to, text)
