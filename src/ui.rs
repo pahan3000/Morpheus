@@ -371,6 +371,7 @@ enum SetPage {
     SteamCompat,
     SteamLaunchOption,
     GpuBooster,
+    DriveSleep,
     LocalGames,
     Artwork,
     FpsLimit,
@@ -465,6 +466,7 @@ const SETTINGS_TREE: &[SetGroup] = &[
         (SetPage::Folders, "Folder shortcuts", "🗀"),
         (SetPage::SteamLaunchOption, "Steam launch options override", "⌨"),
         (SetPage::GpuBooster, "GPU booster", "⚡"),
+        (SetPage::DriveSleep, "Keep drives awake", "💾"),
     ] },
 ];
 
@@ -818,6 +820,11 @@ fn opti_ini_ui(ui: &mut egui::Ui, scope: &str, up: Upscaler, o: &mut crate::opti
                 o.helix_int8 = (!on).then(|| "false".to_string());
                 changed = true;
             }
+        }
+        // HelixSR's own settings, for HelixSR and for Helix DLSS as an OptiScaler add-on.
+        if up == Upscaler::HelixSr || crate::hlx::wants_dlss(&o.hlx_fsr4) {
+            changed |= opti_choice(ui, scope, "hlxb", "Speed boost:", &mut o.hlx_boost, oi::HLX_BOOST);
+            changed |= opti_choice(ui, scope, "hlxw", "GPU mode:", &mut o.hlx_wave, oi::HLX_WAVE);
         }
         changed |= opti_number(ui, "Override sharpness", &mut o.sharpness, 0.5, 0.0..=1.0, 0.01);
         let mut r = o.ratios;
@@ -5957,6 +5964,7 @@ impl App {
                     
                                     }
                                     SetPage::GpuBooster => crate::gpubooster::ui(ui),
+                                    SetPage::DriveSleep => crate::drivesleep::ui(ui),
                                     SetPage::SteamLaunchOption => {
 
                 let mut direct_action: Option<bool> = None;

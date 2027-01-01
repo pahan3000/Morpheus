@@ -52,6 +52,12 @@ pub struct OptiIni {
     /// upscaler" unticked); the add-on's DLL is swapped in all the same, to be picked in OptiScaler's menu.
     #[serde(default, skip_serializing_if = "is_none")]
     pub helix_int8: Option<String>,
+    /// `[HelixSR]` Int8, "Speed boost" in HelixSR's menu: `auto` / `on` / `off`.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub hlx_boost: Option<String>,
+    /// `[HelixSR]` WaveSize, "GPU mode" in HelixSR's menu: `auto` / `64` / `32`.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub hlx_wave: Option<String>,
     /// `[Sharpness]` OverrideSharpness=true + Sharpness (0.0 - 1.0).
     #[serde(default, skip_serializing_if = "is_none")]
     pub sharpness: Option<f64>,
@@ -137,6 +143,8 @@ impl OptiIni {
             self.upscaler.is_some(),
             self.hlx_fsr4.is_some(),
             self.helix_int8.is_some(),
+            self.hlx_boost.is_some(),
+            self.hlx_wave.is_some(),
             self.sharpness.is_some(),
             self.ratios.is_some(),
             self.fg_enabled.is_some(),
@@ -229,6 +237,8 @@ pub const FG_INPUT: Choices = &[
     ("xefg", "xefg"),
 ];
 pub const FG_OUTPUT: Choices = &[("auto", "auto"), ("nofg", "nofg"), ("fsrfg", "fsrfg"), ("xefg", "xefg"), ("dlssg", "dlssg"), ("flipmeter", "flipmeter")];
+pub const HLX_BOOST: Choices = &[("Auto", "auto"), ("On", "on"), ("Off", "off")];
+pub const HLX_WAVE: Choices = &[("Auto", "auto"), ("64", "64"), ("32", "32")];
 pub const FG_NVNGX: Choices = &[
     ("auto", "auto"),
     ("None", "None"),
@@ -518,6 +528,8 @@ pub fn edits(o: &OptiIni, text: &str) -> Vec<Edit> {
             v.push(e(section, key, x.trim()));
         }
     };
+    s("HelixSR", "Int8", &o.hlx_boost);
+    s("HelixSR", "WaveSize", &o.hlx_wave);
     s("FrameGen", "Enabled", &o.fg_enabled);
     s("FrameGen", "FGInput", &o.fg_input);
     s("FrameGen", "FGOutput", &o.fg_output);
@@ -1131,6 +1143,18 @@ mod tests {
             o.helix_int8 = Some("false".into());
             assert_eq!(picked(&o), "dlss");
         }
+    }
+
+    #[test]
+    fn helixsr_speed_boost_and_gpu_mode_are_written() {
+        let o = OptiIni { hlx_boost: Some("on".into()), hlx_wave: Some("64".into()), ..Default::default() };
+        let mut t = String::from("[HelixSR]\nInt8=auto\n");
+        for x in edits(&o, &t) {
+            t = set(&t, &x.section, x.key, &x.value);
+        }
+        assert_eq!(get(&t, "HelixSR", "Int8").as_deref(), Some("on"));
+        assert_eq!(get(&t, "HelixSR", "WaveSize").as_deref(), Some("64"));
+        assert_eq!(o.count(), 2);
     }
 
     #[test]

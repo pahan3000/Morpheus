@@ -1,5 +1,7 @@
 # Changelog
 
+- **Keep drives awake** (Settings → Maintenance): turns off NVMe sleep and hard drive spin-down, with Undo.
+- **HelixSR Speed boost and GPU mode** in the OptiScaler.ini options.
 - **Performance log: what a freeze waited for.** For seconds with a freeze: what the game's main threads were doing,
   lowest graphics card clock and power, disk delay and shader cache growth; Proton, Mesa and game build at the start.
 - **Much more detailed performance log.** Every second: FPS and frame times, CPU, GPU, video memory, RAM, swap, disk,

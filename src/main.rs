@@ -7,6 +7,7 @@ mod compatmap;
 mod cursor;
 mod deps;
 mod gpubooster;
+mod drivesleep;
 mod selfupdate;
 mod exefind;
 mod extras;
